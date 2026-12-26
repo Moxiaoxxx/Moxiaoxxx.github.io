@@ -1,0 +1,1599 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="互动讲义">
+<link rel="apple-touch-icon" sizes="180x180" href="assets/icon180.png">
+<meta name="theme-color" content="#efeae0">
+<meta name="format-detection" content="telephone=no">
+<title>平抛运动 · 互动讲义</title>
+<style>
+  /* ============ 基础 ============ */
+  :root{
+    --bg:#efeae0; --paper:#fffdf9;
+    --ink:#37413e; --muted:#6f7c76; --dim:#93a09a;
+    --teal:#5f877f; --teal-deep:#3f6b62; --teal-soft:#e6efec;
+    --pink:#9d707a;
+    --line:rgba(55,65,62,.14);
+    --chrome:rgba(255,253,249,.9);
+    --serif:"Songti SC","STSong","Noto Serif SC","SimSun",serif;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;overflow:hidden}
+  body{
+    background:
+      radial-gradient(1100px 700px at 88% -8%, rgba(95,135,127,.16), transparent 60%),
+      radial-gradient(900px 620px at -6% 104%, rgba(157,112,122,.10), transparent 62%),
+      var(--bg);
+    color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue","Microsoft YaHei",sans-serif;
+    -webkit-user-select:none; user-select:none;
+    -webkit-touch-callout:none;
+    overscroll-behavior:none; touch-action:manipulation;
+  }
+  body.hide-ink canvas.ink{visibility:hidden}
+  button{font-family:inherit;color:inherit}
+
+  /* ============ 顶栏 ============ */
+  .top{
+    position:fixed; top:0; left:0; right:0; height:54px; z-index:30;
+    padding:0 max(16px, env(safe-area-inset-left)) 0 max(16px, env(safe-area-inset-right));
+    display:flex; align-items:center; justify-content:space-between; gap:10px;
+    pointer-events:none;
+  }
+  .top > *{pointer-events:auto}
+  .brand{display:flex; align-items:baseline; gap:8px; font-weight:700; font-size:15px; letter-spacing:.02em; white-space:nowrap}
+  .brand small{font-weight:700; font-size:10.5px; letter-spacing:.16em; color:var(--dim)}
+  .pager{
+    position:absolute; left:50%; top:50%; transform:translate(-50%,-50%);
+    display:flex; align-items:center; gap:2px; padding:4px;
+    background:var(--chrome); border:1px solid var(--line); border-radius:999px;
+    box-shadow:0 6px 20px rgba(55,65,62,.08);
+    -webkit-backdrop-filter:blur(14px); backdrop-filter:blur(14px);
+  }
+  .pager button{width:34px; height:34px; border-radius:50%; border:none; background:transparent; color:var(--muted); display:grid; place-items:center; cursor:pointer; padding:0}
+  .pager button:disabled{opacity:.25}
+  .pager button svg{width:17px; height:17px; display:block}
+  .pager span{min-width:46px; text-align:center; font-size:13px; font-weight:700; font-variant-numeric:tabular-nums}
+  .ghost-btn{
+    height:36px; padding:0 14px; display:inline-flex; align-items:center; gap:6px;
+    border-radius:999px; border:1px solid var(--line); background:var(--chrome); color:var(--muted);
+    -webkit-backdrop-filter:blur(14px); backdrop-filter:blur(14px);
+    font-size:12.5px; font-weight:650; cursor:pointer; white-space:nowrap;
+  }
+  .ghost-btn svg{width:15px; height:15px; display:block}
+  .ghost-btn.is-on{color:var(--teal-deep); border-color:rgba(95,135,127,.42); background:var(--teal-soft)}
+
+  /* ============ 讲义纸面 ============ */
+  .stage{position:absolute; inset:54px 0 76px 0; display:grid; place-items:center; padding:6px 12px}
+  .paper{
+    position:relative; display:none; width:400px; height:566px;
+    background:var(--paper); border-radius:10px; overflow:hidden;
+    box-shadow:0 18px 50px rgba(55,65,62,.18), 0 2px 6px rgba(55,65,62,.08);
+    touch-action:none;
+  }
+  .paper.active{display:block}
+  .paper canvas.ink{position:absolute; inset:0; width:100%; height:100%; z-index:2; display:block; touch-action:none}
+
+  .sheet{
+    position:absolute; inset:0; z-index:1;
+    padding:calc(var(--u,4px)*6.4) calc(var(--u,4px)*7.2);
+    display:flex; flex-direction:column;
+    pointer-events:none;
+  }
+  .kicker{font-size:calc(var(--u,4px)*1.24); letter-spacing:.2em; color:var(--teal); font-weight:700}
+  .sheet h1{
+    font-family:var(--serif); font-weight:800; letter-spacing:.1em;
+    font-size:calc(var(--u,4px)*3.3);
+    margin:calc(var(--u,4px)*0.4) 0 calc(var(--u,4px)*0.8);
+  }
+  .rule{height:1px; background:linear-gradient(90deg, rgba(95,135,127,.78), rgba(95,135,127,.05)); margin-bottom:calc(var(--u,4px)*1.9)}
+  .q{margin-bottom:calc(var(--u,4px)*1.1)}
+  .q-row{display:flex; align-items:flex-start; gap:calc(var(--u,4px)*1.3)}
+  .q-text{flex:1; min-width:0}
+  /* 讲义正文按《格式要求》最基本规则：中文宋体、西文/数字 Times New Roman，五号（10.5pt，按纸宽 21cm 折算），
+     行距 1.5 倍、段前段后 0；无序号正文不缩进；题号首行不缩进、悬挂 2 字符；（n）首行 1.5 字符、悬挂 2.5 字符（续行 4 字符） */
+  .q-text p{margin:0; font-family:"Times New Roman","Songti SC","STSong","SimSun","Noto Serif SC",serif; font-size:calc(var(--u,4px)*1.764); line-height:1.5; text-align:justify}
+  .q-text p.qt{padding-left:2em; text-indent:-2em}
+  .q-text p.sub{padding-left:4em; text-indent:-2.5em}
+  .q-text i{font-family:"Times New Roman",Georgia,serif; font-style:italic}
+  .q-text sub,.q-text sup{font-size:.66em; line-height:0}
+  .nw{white-space:nowrap}
+  /* 题旁「演示」入口：无痕处理——无底无框的淡色线框 ▶，平时几乎不惹眼，点/悬停时才明显 */
+  .demo-btn{
+    pointer-events:auto; flex:none;
+    width:calc(var(--u,4px)*2.8); height:calc(var(--u,4px)*2.8);
+    margin-top:calc(var(--u,4px)*0.1);
+    display:grid; place-items:center; padding:0;
+    border:none; border-radius:50%; background:transparent;
+    color:var(--muted); opacity:.34;
+    cursor:pointer; transition:opacity .16s ease, background .16s ease, transform .1s ease;
+  }
+  .demo-btn svg{width:calc(var(--u,4px)*1.18); height:calc(var(--u,4px)*1.18); display:block}
+  .demo-btn:hover,.demo-btn:focus-visible{opacity:.78; background:rgba(55,65,62,.06)}
+  .demo-btn:active{opacity:.95; transform:scale(.9)}
+  .note-zone{
+    flex:1; margin-top:calc(var(--u,4px)*1.4); min-height:calc(var(--u,4px)*8);
+    border-top:1px dashed rgba(55,65,62,.16);
+    border-radius:0 0 8px 8px;
+    background-image:radial-gradient(rgba(55,65,62,.08) 1px, transparent 1.25px);
+    background-size:calc(var(--u,4px)*2.2) calc(var(--u,4px)*2.2);
+    background-position:0 calc(var(--u,4px)*0.9);
+  }
+
+  /* ============ 底部工具栏 ============ */
+  .toolbar{
+    position:fixed; left:50%; bottom:max(14px, env(safe-area-inset-bottom)); transform:translateX(-50%);
+    z-index:30; display:flex; align-items:center; gap:3px; padding:7px 10px;
+    border-radius:999px; background:var(--chrome); border:1px solid var(--line);
+    box-shadow:0 10px 30px rgba(55,65,62,.14);
+    -webkit-backdrop-filter:blur(16px); backdrop-filter:blur(16px);
+  }
+  .tbtn{
+    width:44px; height:44px; border-radius:50%; border:none; background:transparent;
+    color:var(--muted); display:grid; place-items:center; cursor:pointer; padding:0;
+    transition:background .12s ease, color .12s ease;
+  }
+  .tbtn svg{width:22px; height:22px; display:block}
+  .tbtn.is-on{background:var(--teal-soft); color:var(--teal-deep)}
+  .tbtn:disabled{opacity:.3}
+  .tsep{width:1px; height:24px; background:var(--line); margin:0 4px; flex:none}
+  .swatch{
+    width:30px; height:30px; margin:0 2px; flex:none; padding:0; border-radius:50%;
+    border:none; cursor:pointer; background:var(--c);
+    box-shadow:inset 0 0 0 2px rgba(255,255,255,.75), 0 0 0 1px rgba(55,65,62,.18);
+    transition:transform .1s ease, box-shadow .1s ease;
+  }
+  .swatch.is-on{box-shadow:inset 0 0 0 2px rgba(255,255,255,.8), 0 0 0 2.5px var(--teal)}
+  .swatch:active{transform:scale(.92)}
+
+  /* ============ 首次提示 ============ */
+  .hint{
+    position:fixed; left:50%; bottom:calc(max(14px, env(safe-area-inset-bottom)) + 66px);
+    transform:translateX(-50%); z-index:29;
+    padding:9px 16px; border-radius:999px; white-space:nowrap;
+    background:rgba(55,65,62,.86); color:#fff; font-size:12.5px; font-weight:600; letter-spacing:.02em;
+    box-shadow:0 8px 24px rgba(55,65,62,.25);
+    transition:opacity .5s ease, transform .5s ease;
+  }
+  .hint.fade{opacity:0; transform:translateX(-50%) translateY(6px)}
+
+  /* ============ 演示悬浮窗（非模态 · 可拖动 · 可缩放 · 可标注） ============ */
+  .fw{
+    position:fixed; left:0; top:0; z-index:45; display:flex; flex-direction:column;
+    --fw-a:1; --fw-blur:0px;
+    width:560px; height:450px; border-radius:22px; overflow:hidden;
+    background:rgba(251,248,242,var(--fw-a));
+    -webkit-backdrop-filter:blur(var(--fw-blur)); backdrop-filter:blur(var(--fw-blur));
+    box-shadow:0 24px 60px rgba(20,28,26,.30), 0 2px 8px rgba(20,28,26,.16), 0 0 0 1px rgba(55,65,62,.10);
+    will-change:left, top, width, height;
+  }
+  .fw[hidden]{display:none}
+  .fw.pop{animation:fwpop .16s ease-out}
+  @keyframes fwpop{from{opacity:0} to{opacity:1}}
+  .fw-head{
+    flex:none; display:flex; align-items:center; justify-content:space-between; gap:8px;
+    padding:8px 8px 6px 15px; cursor:grab; touch-action:none;
+  }
+  .fw-head:active{cursor:grabbing}
+  .fw-label{flex:1; min-width:0; font-size:12.5px; font-weight:650; color:var(--dim); letter-spacing:.04em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .fw-label b{color:var(--ink)}
+  /* 浮窗按钮一律只留符号：无框、无底色、小圆点，悬停/按下才显形 */
+  .fw-actions{display:flex; align-items:center; gap:2px; flex:none}
+  .fw-btn{
+    width:32px; height:32px; padding:0; border:none; border-radius:50%;
+    background:transparent; color:var(--muted); opacity:.70;
+    display:grid; place-items:center; cursor:pointer; flex:none;
+    transition:background .12s ease, color .12s ease, opacity .12s ease;
+  }
+  .fw-btn svg{width:16px; height:16px; display:block}
+  .fw-btn:hover{opacity:1; background:rgba(55,65,62,.06)}
+  .fw-btn:active{background:rgba(55,65,62,.1); opacity:1}
+  .fw-btn.is-on{background:var(--teal-soft); color:var(--teal-deep); opacity:1}
+  .fw-body{position:relative; flex:1; min-height:0; padding:0 12px 12px 12px}
+  .fw-demo{width:100%; height:100%}
+  .fw-ink{position:absolute; inset:0; z-index:3; width:100%; height:100%; pointer-events:none; touch-action:none; display:block}
+  .fw-ink.is-on{pointer-events:auto}
+  .fw-resize{
+    position:absolute; right:0; bottom:0; width:30px; height:30px; z-index:6;
+    cursor:nwse-resize; touch-action:none;
+    background:linear-gradient(135deg, transparent 0 52%, rgba(55,65,62,.30) 52% 56%, transparent 56% 64%, rgba(55,65,62,.30) 64% 68%, transparent 68%);
+    border-bottom-right-radius:22px;
+  }
+  .fw.is-full{left:0!important; top:0!important; width:100vw!important; height:100dvh!important; border-radius:0; z-index:70; padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom); box-shadow:none; --fw-a:1!important; --fw-blur:0px!important}
+  .fw.is-full .fw-resize{display:none}
+  /* 小窗紧凑排版：保持读数一行、滑块一行，把高度留给演示画布 */
+  .fw.is-narrow .d-wrap{gap:6px}
+  .fw.is-narrow .d-chips{gap:5px}
+  .fw.is-narrow .d-chip{font-size:10.5px; padding:2px 8px}
+  .fw.is-narrow .d-readouts{gap:4px}
+  .fw.is-narrow .d-ro{padding:3px 6px; border-radius:10px}
+  .fw.is-narrow .d-ro .k{font-size:9.5px}
+  .fw.is-narrow .d-ro .v{font-size:13px}
+  .fw.is-narrow .d-ro .u{font-size:8.5px; margin-left:1px}
+  .fw.is-narrow .d-row{gap:8px; flex-wrap:nowrap}
+  .fw.is-narrow .d-sliders{flex:1 1 180px; gap:0 10px}
+  .fw.is-narrow .d-sl{gap:5px}
+  .fw.is-narrow .d-sl .name{width:16px; font-size:12.5px}
+  .fw.is-narrow .d-sl output{width:40px; font-size:10.5px}
+  .fw.is-narrow .d-sl input[type=range]{height:24px}
+  .fw.is-narrow .d-btn{width:36px; height:36px}
+  .fw.is-narrow .d-btn svg{width:15px; height:15px}
+  .fw.is-narrow .fw-head{padding:6px 6px 4px 12px; gap:5px}
+  .fw.is-narrow .fw-actions{gap:0}
+  .fw.is-narrow .fw-btn{width:30px; height:30px}
+  .fw.is-narrow .fw-btn svg{width:15px; height:15px}
+
+  /* ============ 笔迹设置 ============ */
+  .pen-pop{
+    position:fixed; left:50%; bottom:calc(max(14px, env(safe-area-inset-bottom)) + 66px);
+    transform:translateX(-50%); z-index:50; width:min(330px, calc(100vw - 24px));
+    background:#fffdf9; border:1px solid var(--line); border-radius:18px;
+    box-shadow:0 16px 40px rgba(55,65,62,.20); padding:12px 14px 10px;
+  }
+  .pen-pop[hidden]{display:none}
+  .pen-pop .pp-title{font-size:12px; font-weight:700; color:var(--dim); letter-spacing:.12em; margin-bottom:4px}
+  .pen-pop .pp-row{display:flex; align-items:center; gap:10px; height:38px; font-size:13px; font-weight:650; color:var(--ink)}
+  .pen-pop .pp-row span{width:34px; flex:none}
+  .pen-pop input[type=range]{flex:1; min-width:0; accent-color:#5f877f; height:30px}
+  .pen-pop output{width:48px; flex:none; text-align:right; font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums}
+  .pen-pop .pp-note{font-size:11px; color:var(--dim); margin:0 0 2px 44px}
+  .pen-pop .pp-diag{font-size:11px; color:var(--muted); margin:4px 0 0 0; padding-top:8px; border-top:1px dashed rgba(55,65,62,.16); font-variant-numeric:tabular-nums; line-height:1.5}
+  .pen-pop .pp-sub{border-top:none; padding-top:0; margin-top:2px; font-size:10.5px; color:var(--dim)}
+
+  /* ============ 平抛演示（浮窗内） ============ */
+  .d-wrap{height:100%; display:flex; flex-direction:column; gap:9px; color:#37413e; min-height:0}
+  /* 读数/滑杆里的符号按格式要求：物理量斜体、数字与单位 Times New Roman 正体 */
+  .d-chip,.d-ro .k,.d-ro .v,.d-sl output{font-family:"Times New Roman","Songti SC","STSong","SimSun",serif}
+  .d-chip i,.d-ro .k{font-style:italic}
+  .d-chips{display:flex; gap:8px; flex-wrap:wrap; flex:none}
+  .d-chip{font-size:12.5px; color:#68746f; background:rgba(243,238,228,var(--fw-a,1)); border:1px solid rgba(55,65,62,.12); padding:3px 12px; border-radius:999px; font-variant-numeric:tabular-nums}
+  .d-chip b{color:#37413e; font-weight:700}
+  .d-canvas{position:relative; flex:1; min-height:0; border:1px solid rgba(55,65,62,.12); border-radius:18px; overflow:hidden; background:linear-gradient(180deg,rgba(255,253,248,var(--fw-a,1)) 0%, rgba(248,242,232,var(--fw-a,1)) 100%)}
+  .d-canvas canvas{position:absolute; inset:0; width:100%; height:100%; display:block}
+  .d-readouts{display:grid; grid-template-columns:repeat(5,1fr); gap:8px; flex:none}
+  .d-ro{background:rgba(246,241,231,var(--fw-a,1)); border:1px solid rgba(55,65,62,.10); border-radius:14px; padding:6px 10px; display:flex; flex-direction:column; gap:1px; min-width:0}
+  .d-ro .k{font-size:11px; color:#8a958f; line-height:1.2}
+  .d-ro .v{font-size:17px; font-weight:700; font-variant-numeric:tabular-nums; line-height:1.15; white-space:nowrap}
+  .d-ro .u{font-size:10.5px; color:#8a958f; font-weight:500; margin-left:3px}
+  .d-row{display:flex; align-items:center; gap:16px; flex:none; flex-wrap:wrap}
+  .d-sliders{flex:1 1 340px; display:grid; grid-template-columns:1fr 1fr; gap:4px 22px; min-width:0}
+  .d-sl{display:flex; align-items:center; gap:10px; min-width:0}
+  .d-sl .name{width:24px; flex:none; font-size:15px; font-weight:700; font-family:"Times New Roman","Songti SC",serif; font-style:italic}
+  .d-sl output{width:58px; flex:none; text-align:right; font-variant-numeric:tabular-nums; font-size:13px; color:#7b8680}
+  .d-sl input[type=range]{flex:1; min-width:0; height:30px; margin:0; accent-color:#5f877f; background:transparent; cursor:pointer}
+  .d-btns{display:flex; gap:10px; flex:none; margin-left:auto}
+  .d-btn{width:44px; height:44px; border-radius:50%; border:none; display:grid; place-items:center; cursor:pointer; padding:0}
+  .d-btn:active{transform:scale(.94)}
+  .d-btn svg{width:19px; height:19px; display:block}
+  .d-btn.play{background:#5f877f; color:#fff; box-shadow:0 6px 14px rgba(95,135,127,.32)}
+  .d-btn.reset{background:#efe9dd; color:#5f6c66}
+
+  @media (max-width:640px){
+    .brand small{display:none}
+  }
+</style>
+</head>
+<body>
+
+<!-- ============ 顶栏 ============ -->
+<header class="top">
+  <div class="brand">平抛运动<small>互动讲义</small></div>
+  <div class="pager">
+    <button id="prevBtn" aria-label="上一页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 5.5L8 12l6.5 6.5"/></svg></button>
+    <span id="pageNo">1 / 2</span>
+    <button id="nextBtn" aria-label="下一页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 5.5L16 12l-6.5 6.5"/></svg></button>
+  </div>
+  <button class="ghost-btn" id="inkToggle" aria-label="隐藏或显示笔迹">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12S6 5.8 12 5.8 21.5 12 21.5 12 18 18.2 12 18.2 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></svg>
+    <span id="inkToggleText">隐藏笔迹</span>
+  </button>
+</header>
+
+<!-- ============ 讲义 ============ -->
+<main class="stage">
+  <!-- 第 1 页 -->
+  <section class="paper active" data-page="0">
+    <div class="sheet">
+      <div class="kicker">曲线运动 · 互动讲义</div>
+      <h1>平抛运动</h1>
+      <div class="rule"></div>
+      <div class="q">
+        <div class="q-row">
+          <div class="q-text">
+            <p class="qt">01．将小球从离地高 <i>h</i> = 10 m 处，以初速度 <i>v</i><sub>0</sub> = 5 m/s 沿水平方向抛出，不计空气阻力，重力加速度 <i>g</i> 取 <span class="nw">10 m/s<sup>2</sup></span>。求：</p>
+            <p class="sub">（1）小球在空中运动的时间；</p>
+            <p class="sub">（2）落地点与抛出点间的水平距离；</p>
+            <p class="sub">（3）小球落地时速度的大小和方向。</p>
+          </div>
+          <button class="demo-btn" data-demo="0" aria-label="打开 01 题演示" title="演示">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="M8.6 5.6v12.8L19.2 12z"/></svg>
+          </button>
+        </div>
+        <div class="note-zone"></div>
+      </div>
+    </div>
+    <canvas class="ink"></canvas>
+  </section>
+
+  <!-- 第 2 页 -->
+  <section class="paper" data-page="1">
+    <div class="sheet">
+      <div class="kicker">曲线运动 · 互动讲义</div>
+      <h1>平抛运动</h1>
+      <div class="rule"></div>
+      <div class="q">
+        <div class="q-row">
+          <div class="q-text">
+            <p class="qt">02．将小球从离地高 <i>h</i> = 5 m 处，以初速度 <i>v</i><sub>0</sub> = 8 m/s 沿水平方向抛出，<i>g</i> 取 <span class="nw">10 m/s<sup>2</sup></span>。求：</p>
+            <p class="sub">（1）小球落地的时间；</p>
+            <p class="sub">（2）小球落地点与抛出点间的水平距离；</p>
+            <p class="sub">（3）小球落地时速度与水平方向的夹角。</p>
+          </div>
+          <button class="demo-btn" data-demo="1" aria-label="打开 02 题演示" title="演示">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="M8.6 5.6v12.8L19.2 12z"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="q">
+        <div class="q-row">
+          <div class="q-text">
+            <p class="qt">03．变式：题 02 中抛出高度改为 <i>h</i> = 20 m，初速度不变，小球落地的时间与水平射程分别如何变化？</p>
+          </div>
+          <button class="demo-btn" data-demo="2" aria-label="打开 03 题演示" title="演示">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="M8.6 5.6v12.8L19.2 12z"/></svg>
+          </button>
+        </div>
+        <div class="note-zone"></div>
+      </div>
+    </div>
+    <canvas class="ink"></canvas>
+  </section>
+</main>
+
+<!-- ============ 工具栏 ============ -->
+<div class="toolbar" id="toolbar">
+  <button class="tbtn is-on" data-tool="pen" aria-label="钢笔">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l1-4.2L15.8 5a2.1 2.1 0 0 1 3 3L8 18.8 4 20z"/><path d="M13.6 7.2l3.2 3.2"/></svg>
+  </button>
+  <button class="tbtn" data-tool="hl" aria-label="荧光笔">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 15.5l-4.2.7L15 5.6a2 2 0 0 1 2.85.05l.5.5A2 2 0 0 1 18.4 9L9 18.5l-3.5-.4"/><path d="M6.5 19.5h11"/></svg>
+  </button>
+  <button class="tbtn" data-tool="er" aria-label="橡皮">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.6 14.4l7.9-7.9a1.9 1.9 0 0 1 2.7 0l2.9 2.9a1.9 1.9 0 0 1 0 2.7L12 18.2H8.3l-3.7-3.8z"/><path d="M9.3 9.6l5.1 5.1"/></svg>
+  </button>
+  <span class="tsep"></span>
+  <button class="tbtn" id="undoBtn" aria-label="撤销">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H10"/></svg>
+  </button>
+  <button class="tbtn" id="clearBtn" aria-label="清空本页笔迹">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9.5 7V4.5h5V7"/><path d="M6.5 7l1 12.5h9l1-12.5"/></svg>
+  </button>
+  <span class="tsep"></span>
+  <button class="swatch is-on" style="--c:#33413d" data-color="#33413d" aria-label="墨色"></button>
+  <button class="swatch" style="--c:#2f6db4" data-color="#2f6db4" aria-label="蓝色"></button>
+  <button class="swatch" style="--c:#c4574f" data-color="#c4574f" aria-label="红色"></button>
+  <button class="swatch" style="--c:#2f8f6a" data-color="#2f8f6a" aria-label="绿色"></button>
+  <span class="tsep"></span>
+  <button class="tbtn" id="penSetBtn" aria-label="笔迹设置">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h8"/><path d="M17 7h3"/><circle cx="14.5" cy="7" r="2.2"/><path d="M4 12h2"/><path d="M11 12h9"/><circle cx="8.5" cy="12" r="2.2"/><path d="M4 17h7"/><path d="M16 17h4"/><circle cx="13.5" cy="17" r="2.2"/></svg>
+  </button>
+</div>
+
+<!-- ============ 笔迹设置 ============ -->
+<div class="pen-pop" id="penPop" hidden>
+  <div class="pp-title">笔迹设置</div>
+  <label class="pp-row">
+    <span>粗细</span>
+    <input type="range" id="ppSize" min="0.7" max="1.7" step="0.05">
+    <output id="ppSizeOut">1.0×</output>
+  </label>
+  <label class="pp-row">
+    <span>压感</span>
+    <input type="range" id="ppSens" min="1" max="5" step="1">
+    <output id="ppSensOut">标准</output>
+  </label>
+  <div class="pp-note">压感向左更柔和、向右更灵敏（只影响新写的笔迹）</div>
+  <div class="pp-diag" id="ppDiag">压感自检：写一笔后会显示本机上报的压力范围</div>
+  <div class="pp-diag pp-sub" id="ppInput">输入通道：笔指针 0 笔 · 触控兜底 0 笔</div>
+</div>
+
+<div class="hint" id="hint">Apple Pencil 直接在讲义上书写 · 点题旁淡色 ▶ 弹出演示浮窗</div>
+
+<!-- ============ 演示悬浮窗 ============ -->
+<div class="fw" id="fw" hidden>
+  <div class="fw-head" id="fwHead">
+    <div class="fw-label" id="fwLabel">01 · 平抛运动</div>
+    <div class="fw-actions">
+      <button class="fw-btn" id="fwAnnot" aria-label="在演示上标注" title="标注">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l1-4.2L15.8 5a2.1 2.1 0 0 1 3 3L8 18.8 4 20z"/><path d="M13.6 7.2l3.2 3.2"/></svg>
+      </button>
+      <button class="fw-btn" id="fwSize" aria-label="切换浮窗大小" title="大小">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7.2 16.8L16.8 7.2"/><path d="M10.8 7.2h6v6"/><path d="M13.2 16.8h-6v-6"/></svg>
+      </button>
+      <button class="fw-btn" id="fwOpacity" aria-label="切换浮窗透明度" title="透明">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="7.6"/><path d="M12 4.4a7.6 7.6 0 0 1 0 15.2z" fill="currentColor" stroke="none"/></svg>
+      </button>
+      <button class="fw-btn" id="fwFull" aria-label="全屏或还原" title="全屏">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.2 9V4.2H9"/><path d="M15 4.2h4.8V9"/><path d="M19.8 15v4.8H15"/><path d="M9 19.8H4.2V15"/></svg>
+      </button>
+      <button class="fw-btn" id="fwClose" aria-label="关闭浮窗" title="关闭">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M6.2 6.2l11.6 11.6M17.8 6.2L6.2 17.8"/></svg>
+      </button>
+    </div>
+  </div>
+  <div class="fw-body" id="fwBody">
+    <div class="fw-demo" id="fwDemo"></div>
+    <canvas class="fw-ink" id="fwInk"></canvas>
+  </div>
+  <div class="fw-resize" id="fwResize" aria-label="拖动调整浮窗大小"></div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  var $ = function (id) { return document.getElementById(id); };
+  var STORE_KEY = 'ph-interactive-handout:pingpao-mvp:v1';
+  var DEMOS = {
+    0: { v0: 5,  h: 10, label: '01 · 平抛运动' },
+    1: { v0: 8,  h: 5,  label: '02 · 平抛运动' },
+    2: { v0: 8,  h: 20, label: '03 · 平抛运动（变式）' }
+  };
+
+  /* ================= 讲义：分页与布局 ================= */
+  var papers = Array.prototype.slice.call(document.querySelectorAll('.paper'));
+  var canvases = papers.map(function (p) { return p.querySelector('canvas.ink'); });
+
+  var PEN_BASE_W = 0.0062;
+  var SENS_LABELS = { 1: '柔和', 2: '偏柔', 3: '标准', 4: '偏敏', 5: '敏锐' };
+  var pen = { size: 1, sens: 3 };                 // 笔迹粗细倍率 / 压感灵敏度（1~5）
+  var fwStore = {};                               // 浮窗标注笔迹（按演示编号存）
+  var FW_GEOM_KEY = 'ph-interactive-handout:floater:v1';
+  var fw = { open: false, idx: -1, annot: false, list: [], rect: null, full: false, preset: 1, opIdx: 0 };
+  var pageSurf = [];
+  var fwSurf = null;
+
+  var ink = {
+    tool: 'pen',
+    color: '#33413d',
+    hlW: 0.03,
+    erW: 0.05,
+    strokes: [[], []],
+    paperW: 400,
+    paperH: 566,
+    dpr: 2,
+    page: 0
+  };
+
+  function layout() {
+    var topH = 54, bottomH = 76;
+    var availW = window.innerWidth - 24;
+    var availH = window.innerHeight - topH - bottomH - 12;
+    var ratio = 0.75;                       // 4:3 横版讲义页
+    var w = Math.max(240, Math.min(availW, availH / ratio));
+    var h = w * ratio;
+    ink.paperW = w;
+    ink.paperH = h;
+    ink.dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    papers.forEach(function (p) {
+      p.style.width = w + 'px';
+      p.style.height = h + 'px';
+      p.style.setProperty('--u', (w / 100) + 'px');
+    });
+    pageSurf.forEach(function (s) { s.resize(w, h, ink.dpr); });
+    if (fw.open && !fw.full && fw.rect) applyFwRect(fw.rect);
+    updateUndoBtn();
+  }
+
+  function showPage(i) {
+    i = Math.max(0, Math.min(papers.length - 1, i));
+    ink.page = i;
+    papers.forEach(function (p, k) { p.classList.toggle('active', k === i); });
+    $('pageNo').textContent = (i + 1) + ' / ' + papers.length;
+    $('prevBtn').disabled = i === 0;
+    $('nextBtn').disabled = i === papers.length - 1;
+    if (pageSurf[i]) pageSurf[i].redraw();
+    updateUndoBtn();
+  }
+
+  /* ================= 笔迹引擎 v5（压感曲线 + 变宽笔触；实时与落笔同一算法，无写完后的拟合） ================= */
+  function clampNum(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+  // 读取原始压感（0~1）。iPad Safari 的合并事件里 pressure 可能为 0，返回 -1 表示「本次没给」
+  function rawPressure(e) {
+    if (!e) return -1;
+    if (e.pointerType && e.pointerType !== 'pen') return -1;
+    var p = (typeof e.pressure === 'number') ? e.pressure : 0;
+    if (p > 0) return Math.max(0.02, Math.min(1, p));
+    var f = (typeof e.force === 'number') ? e.force : 0;
+    if (f > 0) return Math.max(0.02, Math.min(1, f));
+    return -1;
+  }
+
+  function penBaseWidth() { return PEN_BASE_W * pen.size; }
+
+  // 压力 → 宽度因子：轻按更细、重按更粗；灵敏度越高曲线越陡（V3 加大了明暗对比）
+  function penWidthFactor(p) {
+    var sens = clampNum(pen.sens, 1, 5);
+    var gamma = 2.2 - 0.32 * (sens - 1);      // 1→2.2，3→1.56，5→0.92
+    return 0.22 + 1.28 * Math.pow(clampNum(p, 0, 1), gamma);
+  }
+
+  // 压感自检读数（最近一笔上报的原始压力范围），显示在「笔迹设置」面板底部
+  var lastPStat = null;
+  function showPenDiag(pmin, pmax) {
+    lastPStat = { min: pmin, max: pmax };
+    var el = $('ppDiag');
+    if (!el) return;
+    var lo = pmin.toFixed(2), hi = pmax.toFixed(2);
+    if (pmax - pmin < 0.03) {
+      el.innerHTML = '上一笔压力几乎恒定（' + lo + ' → ' + hi + '）：本机可能未上报压感，可把灵敏度调到「敏锐」或反馈该数值';
+    } else {
+      el.innerHTML = '上一笔上报压力：' + lo + ' → ' + hi + '（区间 ' + (pmax - pmin).toFixed(2) + '）';
+    }
+  }
+
+  var inpStat = { pen: 0, tfb: 0 };              // 输入通道计数：笔指针笔画 / 触控兜底笔画
+  function updateInputDiag() {
+    var el = $('ppInput');
+    if (el) el.textContent = '输入通道：笔指针 ' + inpStat.pen + ' 笔 · 触控兜底 ' + inpStat.tfb + ' 笔';
+  }
+
+  // 画布上层是手写层，命中纸面上的「演示」按钮时直接打开浮窗（不必先隐藏笔迹）
+  function hitDemoBtn(x, y) {
+    var btns = document.querySelectorAll('.paper.active .demo-btn');
+    for (var i = 0; i < btns.length; i++) {
+      var r = btns[i].getBoundingClientRect();
+      if (!r.width) continue;
+      if (x >= r.left - 8 && x <= r.right + 8 && y >= r.top - 8 && y <= r.bottom + 8) {
+        return parseInt(btns[i].getAttribute('data-demo'), 10);
+      }
+    }
+    return -1;
+  }
+
+  // 取某采样点的笔宽（相对纸宽）；兼容 v1 老笔迹（无第 4 项宽度）
+  function strokeWidthAt(s, pt) {
+    if (pt.length > 3) return pt[3];
+    if (s.t === 'pen') return (s.w || PEN_BASE_W) * (0.45 + 0.95 * (pt[2] == null ? 0.5 : pt[2]));
+    return s.w || (s.t === 'hl' ? ink.hlW : ink.erW);
+  }
+
+  function applyComposite(ctx, t) {
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.globalCompositeOperation = t === 'er' ? 'destination-out' : (t === 'hl' ? 'multiply' : 'source-over');
+    ctx.globalAlpha = t === 'hl' ? 0.34 : 1;
+  }
+
+  // 唯一笔迹渲染器：实时书写与落笔后共用同一套算法（V5 起不再做任何「写完后的样条拟合」，
+  // 收笔瞬间的折角/轨迹与手写当下完全一致）：
+  // · 钢笔 / 橡皮：沿原始采样折线、按半径线性插值铺圆点（圆帽圆接）
+  // · 荧光笔：半透明 multiply 折线
+  function drawStrokeOn(c, s, W) {
+    var pts = s.pts || [], n = pts.length;
+    if (!n) return;
+    c.save();
+    applyComposite(c, s.t);
+    var i, k;
+    if (s.t === 'hl') {
+      c.strokeStyle = '#e7b54a';
+      c.lineWidth = (s.w || ink.hlW) * W;
+      c.beginPath();
+      c.moveTo(pts[0][0] * W, pts[0][1] * W);
+      for (i = 1; i < n; i++) c.lineTo(pts[i][0] * W, pts[i][1] * W);
+      c.stroke();
+      c.restore();
+      return;
+    }
+    c.fillStyle = s.t === 'er' ? '#000000' : s.c;
+    // 起笔圆点
+    c.beginPath();
+    c.arc(pts[0][0] * W, pts[0][1] * W, Math.max(0.5, strokeWidthAt(s, pts[0]) * W / 2), 0, Math.PI * 2);
+    c.fill();
+    for (i = 1; i < n; i++) {
+      var a = pts[i - 1], b = pts[i];
+      var dx = (b[0] - a[0]) * W, dy = (b[1] - a[1]) * W;
+      var d = Math.sqrt(dx * dx + dy * dy);
+      if (d < 0.01) continue;
+      var wa = strokeWidthAt(s, a), wb = strokeWidthAt(s, b);
+      var rMax = Math.max(0.6, Math.max(wa, wb) * W / 2);
+      var step = Math.max(0.7, Math.min(rMax * 0.42, 2.4));
+      var m = Math.max(1, Math.ceil(d / step));
+      for (k = 1; k <= m; k++) {
+        var u = k / m;
+        var rr = Math.max(0.5, (wa + (wb - wa) * u) * W / 2);
+        c.beginPath();
+        c.arc((a[0] + (b[0] - a[0]) * u) * W, (a[1] + (b[1] - a[1]) * u) * W, rr, 0, Math.PI * 2);
+        c.fill();
+      }
+    }
+    c.restore();
+  }
+
+  function updateUndoBtn() {
+    var arr = activeList();
+    var has = !!(arr && arr.length);
+    $('undoBtn').disabled = !has;
+    $('clearBtn').disabled = !has;
+  }
+
+  // 当前操作目标：浮窗标注模式 → 浮窗笔迹；否则 → 当前页笔迹
+  function activeList() {
+    return (fw.open && fw.annot) ? fw.list : (ink.strokes[ink.page] || []);
+  }
+
+  function redrawActive() {
+    if (fw.open && fw.annot) { if (fwSurf) fwSurf.redraw(); }
+    else if (pageSurf[ink.page]) pageSurf[ink.page].redraw();
+  }
+
+  // 写入 localStorage 做 150ms 防抖：把存储工作挪出 iPad 的 pointer/touch 事件回调（WebKit #301405：事件回调里干活越重，笔事件越容易被吞）
+  var writeT = 0;
+  function writeInkNow() {
+    if (writeT) { clearTimeout(writeT); writeT = 0; }
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify({
+        v: 2, strokes: ink.strokes, fw: fwStore,
+        pen: { size: pen.size, sens: pen.sens }
+      }));
+    } catch (err) { /* 忽略存储失败 */ }
+  }
+  function saveInk() {
+    if (writeT) clearTimeout(writeT);
+    writeT = setTimeout(writeInkNow, 150);
+  }
+
+  function loadInk() {
+    try {
+      var raw = localStorage.getItem(STORE_KEY);
+      if (!raw) return;
+      var d = JSON.parse(raw);
+      if (!d) return;
+      if (Array.isArray(d.strokes)) {
+        for (var i = 0; i < papers.length; i++) {
+          ink.strokes[i] = Array.isArray(d.strokes[i]) ? d.strokes[i] : [];
+        }
+      }
+      if (d.fw && typeof d.fw === 'object') {
+        Object.keys(d.fw).forEach(function (k) {
+          if (Array.isArray(d.fw[k])) fwStore[k] = d.fw[k];
+        });
+      }
+      if (d.pen) {
+        if (typeof d.pen.size === 'number') pen.size = clampNum(d.pen.size, 0.7, 1.7);
+        if (typeof d.pen.sens === 'number') pen.sens = clampNum(Math.round(d.pen.sens), 1, 5);
+      }
+    } catch (err) { /* 忽略损坏数据 */ }
+  }
+
+  // 一块可书写画布：页面手写层 / 浮窗标注层共用
+  function inkSurface(canvas, opts) {
+    var ctx = canvas.getContext('2d');
+    var S = { cv: canvas, ctx: ctx, W: 0, H: 0, dpr: 1, cur: null, pid: null, lastP: 0.5, raf: 0, pMin: 1, pMax: 0, rect: null, touchId: null };
+    // 「已落笔」离屏层：实时书写时只需贴回这一层 + 画当前这一笔，不必每帧重画全部历史笔迹
+    var layer = document.createElement('canvas');
+    var lctx = layer.getContext('2d');
+
+    function syncLayerSize() {
+      var w = Math.max(1, Math.round(S.W * S.dpr)), h = Math.max(1, Math.round(S.H * S.dpr));
+      if (layer.width !== w || layer.height !== h) { layer.width = w; layer.height = h; }
+      lctx.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
+    }
+
+    // 把已落笔层贴到可见画布（设备像素 1:1）
+    function blitLayer() {
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(layer, 0, 0);
+      ctx.restore();
+    }
+
+    // 当前正在写的这一笔单独画在可见画布上（和落笔进层的画法完全是同一个 drawStrokeOn）
+    function drawLiveCur() {
+      if (!S.cur || !S.W) return;
+      ctx.save();
+      ctx.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
+      drawStrokeOn(ctx, S.cur, S.W);
+      ctx.restore();
+    }
+
+    S.resize = function (w, h, dpr) {
+      S.W = w; S.H = h; S.dpr = dpr;
+      canvas.width = Math.max(1, Math.round(w * dpr));
+      canvas.height = Math.max(1, Math.round(h * dpr));
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      syncLayerSize();
+      S.rect = canvas.getBoundingClientRect();
+      S.redraw();
+    };
+
+    // 整页重画（撤销 / 清空 / 换页 / 改尺寸 / 加载）：重建「已落笔层」再贴回可见画布
+    S.redraw = function () {
+      if (!S.W) return;
+      lctx.save();
+      lctx.setTransform(1, 0, 0, 1, 0, 0);
+      lctx.clearRect(0, 0, layer.width, layer.height);
+      lctx.restore();
+      var arr = opts.list() || [];
+      for (var k = 0; k < arr.length; k++) {
+        if (arr[k] !== S.cur) drawStrokeOn(lctx, arr[k], S.W);
+      }
+      blitLayer();
+      drawLiveCur();
+      updateUndoBtn();
+    };
+
+    function widthFor(tool, p) {
+      if (tool === 'pen') return penBaseWidth() * penWidthFactor(p);
+      return tool === 'hl' ? ink.hlW : ink.erW;
+    }
+
+    // 实时预览（rAF 合帧）：贴回已落笔层 + 用同一算法重画当前笔 —— 所见即所得，收笔瞬间不再有「拟合变形」
+    function flush() {
+      S.raf = 0;
+      if (!S.cur || !S.W) return;
+      blitLayer();
+      drawLiveCur();
+    }
+
+    // 收尾当前这一笔（松笔 / 取消 / 失焦 / 触控兜底都走这里；不依赖具体事件对象）
+    function endStroke(pid) {
+      if (S.pid === null || pid !== S.pid) return;
+      S.pid = null;
+      S.touchId = null;
+      var s = S.cur;
+      S.cur = null;
+      if (S.raf) { cancelAnimationFrame(S.raf); S.raf = 0; }
+      if (!s) return;
+      // 落笔：把这一笔按同一算法画进「已落笔层」再贴回，和最后一帧实时预览逐像素一致
+      if (S.W) {
+        drawStrokeOn(lctx, s, S.W);
+        blitLayer();
+      }
+      saveInk();
+      if (s.t === 'pen' && S.pMax > 0) showPenDiag(S.pMin, S.pMax);
+      updateInputDiag();
+      updateUndoBtn();
+    }
+
+    // 起笔：先无条件收尾上一笔残留（iPad 快速连写时 pointerup 可能没送到），再新建当前笔
+    function beginStroke(cx, cy, raw, pidVal) {
+      var r = canvas.getBoundingClientRect();
+      if (!r.width) return false;
+      S.rect = r;
+      if (S.pid !== null || S.cur) {
+        if (S.raf) { cancelAnimationFrame(S.raf); S.raf = 0; }
+        S.pid = null; S.touchId = null;
+        if (S.cur) {
+          var old = S.cur;
+          S.cur = null;
+          if (S.W) { drawStrokeOn(lctx, old, S.W); blitLayer(); }
+          saveInk();
+        }
+      }
+      S.pid = pidVal;
+      var tool = ink.tool;
+      var p = raw > 0 ? raw : 0.5;
+      if (raw > 0) { S.pMin = raw; S.pMax = raw; } else { S.pMin = 1; S.pMax = 0; }
+      S.lastP = p;
+      var wAmt = widthFor(tool, p);
+      S.cur = {
+        t: tool,
+        c: tool === 'hl' ? '#e7b54a' : ink.color,
+        w: wAmt,
+        pts: [[(cx - r.left) / S.W, (cy - r.top) / S.W, p, wAmt]]
+      };
+      opts.list().push(S.cur);
+      blitLayer();
+      drawLiveCur();
+      updateUndoBtn();
+      return true;
+    }
+
+    // 追加一个采样（坐标直接用 client 坐标，内部用缓存的画布矩形换算，避免移动中反复触发布局计算）
+    function addSample(cx, cy, raw) {
+      var s = S.cur;
+      if (!s) return;
+      var r = S.rect || canvas.getBoundingClientRect();
+      if (!r.width) return;
+      if (raw > 0) {
+        S.pMin = Math.min(S.pMin, raw);
+        S.pMax = Math.max(S.pMax, raw);
+        if (s.pts.length === 1) S.lastP = raw;    // 起笔后第一个有效压力直接采用，避免从 0.5 慢慢追
+        else S.lastP += (raw - S.lastP) * 0.42;   // 压感指数平滑，消抖
+      }
+      var pp = raw > 0 ? raw : S.lastP;
+      var wAmt = widthFor(s.t, S.lastP);
+      s.pts.push([(cx - r.left) / S.W, (cy - r.top) / S.W, pp, wAmt]);
+    }
+
+    /* ---- Pointer 路径（桌面 / 支持良好的设备） ---- */
+    canvas.addEventListener('pointerdown', function (e) {
+      // 1) 点到纸面上的「演示」按钮（手写层盖在按钮上方，这里替它接住）→ 直接打开浮窗
+      if (opts.demoHit) {
+        var idx = hitDemoBtn(e.clientX, e.clientY);
+        if (idx >= 0) { e.preventDefault(); openDemo(idx); return; }
+      }
+      if (e.pointerType === 'touch') return;          // 手指不写字（防手掌误触）
+      if (!opts.enabled()) return;
+      // 2) 触控兜底笔画已经接管这一笔（Safari 丢了 pointerdown 或先发了 touch）→ 不重复起笔
+      if (e.pointerType === 'pen' && S.touchId !== null) return;
+      if (beginStroke(e.clientX, e.clientY, rawPressure(e), e.pointerId)) {
+        e.preventDefault();
+        if (e.pointerType === 'pen') inpStat.pen++;
+      }
+    });
+
+    // move / up / cancel 挂到 window：不用 setPointerCapture（iPad Safari 对 Pencil 的捕获偶发丢事件）
+    window.addEventListener('pointermove', function (e) {
+      if (S.pid === null || e.pointerId !== S.pid || !S.cur) return;
+      if (e.cancelable) e.preventDefault();
+      var mainRaw = rawPressure(e);
+      var evts = (e.getCoalescedEvents ? e.getCoalescedEvents() : null) || [];
+      if (!evts.length) evts = [e];
+      for (var k = 0; k < evts.length; k++) {
+        var ev = evts[k];
+        var raw = rawPressure(ev);
+        if (raw <= 0) raw = mainRaw;                // Safari 合并事件没带压力 → 退回主事件压力
+        addSample(ev.clientX, ev.clientY, raw);
+      }
+      if (!S.raf) S.raf = requestAnimationFrame(flush);
+    }, { passive: false });
+
+    window.addEventListener('pointerup', function (e) { endStroke(e.pointerId); });
+    window.addEventListener('pointercancel', function (e) { endStroke(e.pointerId); });
+    window.addEventListener('blur', function () { if (S.pid !== null) endStroke(S.pid); });
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden && S.pid !== null) endStroke(S.pid);
+    });
+
+    /* ---- Touch 路径：①阻止 iPadOS「随手写 Scribble」吞掉 Apple Pencil 输入（WebKit #217430 / #301405 的已知规避：
+       不给 touch 事件 preventDefault 时，快速连写会隔一笔丢一笔）；②若 pointerdown 没送到，用 touch + force 兜底把笔画出来 ---- */
+    function stylusTouch(t) {
+      if (!t) return null;
+      if (typeof t.touchType === 'string') return t.touchType === 'stylus' ? t : null;
+      return (typeof t.force === 'number' && t.force > 0) ? t : null;
+    }
+    function touchPressure(t) {
+      var f = (typeof t.force === 'number') ? t.force : 0;
+      if (f > 1.05) f = f / 4.1667;                   // 个别系统给的是未归一化力度
+      return f > 0 ? Math.min(1, Math.max(0.02, f)) : -1;
+    }
+    function findTouch(list, id) {
+      if (!list) return null;
+      for (var i = 0; i < list.length; i++) if (list[i].identifier === id) return list[i];
+      return null;
+    }
+
+    canvas.addEventListener('touchstart', function (e) {
+      if (!opts.enabled()) return;
+      if (e.cancelable) e.preventDefault();            // 关键：阻止 Scribble / 手势管线吞事件
+      if (opts.demoHit && e.changedTouches && e.changedTouches.length) {
+        var t0 = e.changedTouches[0];
+        var idx = hitDemoBtn(t0.clientX, t0.clientY);
+        if (idx >= 0) { openDemo(idx); return; }
+      }
+      if (S.pid !== null || S.cur) return;            // pointer 路径已经接手这一笔
+      if (!e.changedTouches) return;
+      for (var i = 0; i < e.changedTouches.length; i++) {
+        var st = stylusTouch(e.changedTouches[i]);
+        if (!st) continue;
+        if (beginStroke(st.clientX, st.clientY, touchPressure(st), 't:' + st.identifier)) {
+          S.touchId = st.identifier;
+          inpStat.tfb++;
+        }
+        break;
+      }
+    }, { passive: false });
+
+    canvas.addEventListener('touchmove', function (e) {
+      if (e.cancelable) e.preventDefault();            // 同样为 Scribble 规避所必需
+      if (S.touchId === null || !S.cur) return;
+      var t = findTouch(e.touches, S.touchId) || findTouch(e.changedTouches, S.touchId);
+      if (!t) return;
+      addSample(t.clientX, t.clientY, touchPressure(t));
+      if (!S.raf) S.raf = requestAnimationFrame(flush);
+    }, { passive: false });
+
+    function onTouchEnd(e) {
+      if (S.touchId === null) return;
+      if (e.cancelable) e.preventDefault();
+      if (findTouch(e.changedTouches, S.touchId)) {
+        var id = S.touchId;
+        S.touchId = null;
+        endStroke('t:' + id);
+      }
+    }
+    canvas.addEventListener('touchend', onTouchEnd, { passive: false });
+    canvas.addEventListener('touchcancel', onTouchEnd, { passive: false });
+
+    canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    return S;
+  }
+
+  /* ================= 工具栏 ================= */
+  function bindToolbar() {
+    document.querySelectorAll('.tbtn[data-tool]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        ink.tool = b.getAttribute('data-tool');
+        document.querySelectorAll('.tbtn[data-tool]').forEach(function (x) { x.classList.toggle('is-on', x === b); });
+      });
+    });
+    document.querySelectorAll('.swatch').forEach(function (b) {
+      b.addEventListener('click', function () {
+        ink.color = b.getAttribute('data-color');
+        document.querySelectorAll('.swatch').forEach(function (x) { x.classList.toggle('is-on', x === b); });
+        // 选颜色时自动切回钢笔
+        ink.tool = 'pen';
+        document.querySelectorAll('.tbtn[data-tool]').forEach(function (x) { x.classList.toggle('is-on', x.getAttribute('data-tool') === 'pen'); });
+      });
+    });
+    $('undoBtn').addEventListener('click', function () {
+      var arr = activeList();
+      if (!arr || !arr.length) return;
+      arr.pop();
+      redrawActive();
+      saveInk();
+    });
+    $('clearBtn').addEventListener('click', function () {
+      var arr = activeList();
+      if (!arr || !arr.length) return;
+      var inFw = fw.open && fw.annot;
+      if (window.confirm(inFw ? '清空浮窗标注？' : '清空本页笔迹？')) {
+        arr.length = 0;
+        redrawActive();
+        saveInk();
+      }
+    });
+    $('inkToggle').addEventListener('click', function () {
+      var hidden = document.body.classList.toggle('hide-ink');
+      $('inkToggle').classList.toggle('is-on', hidden);
+      $('inkToggleText').textContent = hidden ? '显示笔迹' : '隐藏笔迹';
+    });
+    $('prevBtn').addEventListener('click', function () { showPage(ink.page - 1); });
+    $('nextBtn').addEventListener('click', function () { showPage(ink.page + 1); });
+  }
+
+  /* ================= 笔迹设置（粗细 / 压感灵敏度） ================= */
+  function bindPenSettings() {
+    var pop = $('penPop'), btn = $('penSetBtn'), ps = $('ppSize'), pn = $('ppSens');
+    function sync() {
+      ps.value = pen.size;
+      pn.value = pen.sens;
+      $('ppSizeOut').textContent = (Math.round(pen.size * 100) / 100) + '×';
+      $('ppSensOut').textContent = SENS_LABELS[Math.round(pen.sens)] || '标准';
+    }
+    btn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      var show = pop.hidden;
+      pop.hidden = !show;
+      btn.classList.toggle('is-on', show);
+      sync();
+    });
+    ps.addEventListener('input', function () { pen.size = parseFloat(ps.value); sync(); saveInk(); });
+    pn.addEventListener('input', function () { pen.sens = parseFloat(pn.value); sync(); saveInk(); });
+    pop.addEventListener('pointerdown', function (e) { e.stopPropagation(); });
+    document.addEventListener('pointerdown', function (e) {
+      if (pop.hidden) return;
+      if (pop.contains(e.target) || btn.contains(e.target)) return;
+      pop.hidden = true;
+      btn.classList.remove('is-on');
+    }, true);
+    sync();
+  }
+
+  /* ================= 演示：平抛运动 ================= */
+  var ICON_PLAY = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.4v13.2a1 1 0 0 0 1.53.85l10.1-6.6a1 1 0 0 0 0-1.7L9.53 4.55A1 1 0 0 0 8 5.4Z"/></svg>';
+  var ICON_PAUSE = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6.5" y="5" width="4" height="14" rx="1.2"/><rect x="13.5" y="5" width="4" height="14" rx="1.2"/></svg>';
+  var ICON_RESET = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.2 12a7.8 7.8 0 1 0 2.5-5.7"/><path d="M4 4.2v4.6h4.6"/></svg>';
+
+  function mountProjectile(root, opts) {
+    opts = opts || {};
+    var G = 10;
+    var v0 = opts.v0 != null ? opts.v0 : 5;
+    var h = opts.h != null ? opts.h : 10;
+    var T = Math.sqrt(2 * h / G);
+    var t = 0, playing = false, rafId = 0, lastTs = 0;
+    var W = 0, H = 0, DPR = 1;
+
+    root.innerHTML =
+      '<div class="d-wrap">' +
+        '<div class="d-chips">' +
+          '<span class="d-chip"><i>v</i><sub>0</sub>&nbsp;=&nbsp;<b data-r="cv0"></b>&nbsp;m/s</span>' +
+          '<span class="d-chip"><i>h</i>&nbsp;=&nbsp;<b data-r="ch"></b>&nbsp;m</span>' +
+          '<span class="d-chip"><i>g</i>&nbsp;=&nbsp;<b>10</b>&nbsp;m/s²</span>' +
+        '</div>' +
+        '<div class="d-canvas"><canvas></canvas></div>' +
+        '<div class="d-readouts">' +
+          '<div class="d-ro"><span class="k">t</span><span class="v"><span data-r="rt">0.00</span><span class="u">s</span></span></div>' +
+          '<div class="d-ro"><span class="k">x</span><span class="v"><span data-r="rx">0.00</span><span class="u">m</span></span></div>' +
+          '<div class="d-ro"><span class="k">y</span><span class="v"><span data-r="ry">0.00</span><span class="u">m</span></span></div>' +
+          '<div class="d-ro"><span class="k">v<sub>x</sub></span><span class="v"><span data-r="rvx">0.00</span><span class="u">m/s</span></span></div>' +
+          '<div class="d-ro"><span class="k">v<sub>y</sub></span><span class="v"><span data-r="rvy">0.00</span><span class="u">m/s</span></span></div>' +
+        '</div>' +
+        '<div class="d-row">' +
+          '<div class="d-sliders">' +
+            '<label class="d-sl"><span class="name">v<sub>0</sub></span><input type="range" data-r="sv" min="1" max="12" step="0.5"><output data-r="ov"></output></label>' +
+            '<label class="d-sl"><span class="name">h</span><input type="range" data-r="sh" min="2" max="30" step="0.5"><output data-r="oh"></output></label>' +
+          '</div>' +
+          '<div class="d-btns">' +
+            '<button type="button" class="d-btn play" data-r="play" aria-label="播放"></button>' +
+            '<button type="button" class="d-btn reset" data-r="reset" aria-label="重置"></button>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+
+    var q = function (k) { return root.querySelector('[data-r="' + k + '"]'); };
+    var cv = root.querySelector('.d-canvas canvas');
+    var ctx = cv.getContext('2d');
+    var wrap = root.querySelector('.d-canvas');
+    var rt = q('rt'), rx = q('rx'), ry = q('ry'), rvx = q('rvx'), rvy = q('rvy');
+    var cv0 = q('cv0'), ch = q('ch');
+    var sv = q('sv'), sh = q('sh'), ov = q('ov'), oh = q('oh');
+    var btnPlay = q('play'), btnReset = q('reset');
+
+    function fmt(n, d) { return Number(n).toFixed(d); }
+    function syncBtn() { btnPlay.innerHTML = playing ? ICON_PAUSE : ICON_PLAY; }
+
+    function syncInputs() {
+      sv.value = v0;
+      sh.value = h;
+      ov.textContent = fmt(v0, 1) + ' m/s';
+      oh.textContent = fmt(h, 1) + ' m';
+      cv0.textContent = fmt(v0, 1);
+      ch.textContent = fmt(h, 1);
+    }
+
+    function updateNums() {
+      var x = v0 * t;
+      var y = Math.max(0, h - 0.5 * G * t * t);
+      rt.textContent = fmt(t, 2);
+      rx.textContent = fmt(x, 2);
+      ry.textContent = fmt(y, 2);
+      rvx.textContent = fmt(v0, 2);
+      rvy.textContent = fmt(G * t, 2);
+    }
+
+    function draw() {
+      if (!W || !H) return;
+      ctx.clearRect(0, 0, W, H);
+
+      var xmax = v0 * T;
+      var padL = 34, padR = 28, padT = 24, padB = 36;
+      var availW = W - padL - padR, availH = H - padT - padB;
+      var s = Math.min(availW / xmax, availH / h);
+      var offX = padL + (availW - xmax * s) / 2;
+      var offY = padT + (availH - h * s) / 2;
+      var X = function (x) { return offX + x * s; };
+      var Y = function (y) { return offY + (h - y) * s; };
+
+      ctx.save();
+      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = '#c9c2b3';
+      ctx.lineCap = 'round';
+
+      // 地面（x 轴）
+      ctx.beginPath();
+      ctx.moveTo(X(0) - 8, Y(0));
+      ctx.lineTo(X(xmax) + 12, Y(0));
+      ctx.stroke();
+
+      // 竖直轴（虚线）
+      ctx.beginPath();
+      ctx.setLineDash([4, 5]);
+      ctx.moveTo(X(0), Y(0));
+      ctx.lineTo(X(0), Y(h) - 12);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // 轴标签
+      ctx.fillStyle = '#9aa39b';
+      ctx.font = 'italic 11px "Times New Roman", "Songti SC", serif';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'top';
+      ctx.fillText('x / m', X(xmax) + 12, Y(0) + 7);
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('y / m', X(0) - 8, Y(h));
+
+      // 起抛点刻度
+      ctx.beginPath();
+      ctx.moveTo(X(0) - 4, Y(h));
+      ctx.lineTo(X(0) + 4, Y(h));
+      ctx.stroke();
+
+      // 完整轨迹（虚线）
+      var i, tt, px, py;
+      ctx.beginPath();
+      for (i = 0; i <= 60; i++) {
+        tt = T * i / 60;
+        px = X(v0 * tt);
+        py = Y(h - 0.5 * G * tt * tt);
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.strokeStyle = 'rgba(95,135,127,0.30)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 6]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // 已走过的轨迹（实线）
+      if (t > 0) {
+        ctx.beginPath();
+        var n = Math.max(2, Math.ceil(60 * t / T));
+        for (i = 0; i <= n; i++) {
+          tt = t * i / n;
+          px = X(v0 * tt);
+          py = Y(h - 0.5 * G * tt * tt);
+          if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        ctx.strokeStyle = 'rgba(95,135,127,0.95)';
+        ctx.lineWidth = 2.4;
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+      }
+
+      var bx = v0 * t;
+      var by = Math.max(0, h - 0.5 * G * t * t);
+      var px2 = X(bx), py2 = Y(by);
+
+      // 投影虚线
+      ctx.strokeStyle = '#c2cbc5';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 4]);
+      ctx.beginPath();
+      ctx.moveTo(px2, py2);
+      ctx.lineTo(px2, Y(0));
+      ctx.moveTo(px2, py2);
+      ctx.lineTo(X(0), py2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // 投影点
+      ctx.fillStyle = '#fffdf8';
+      ctx.strokeStyle = '#8ba79e';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.arc(px2, Y(0), 3.6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.arc(X(0), py2, 3.6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+      // 小球
+      ctx.beginPath();
+      ctx.arc(px2, py2, 17, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(157,112,122,0.14)';
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(px2, py2, 8.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#9d707a';
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(px2 - 2.4, py2 - 2.6, 2.2, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255,255,255,0.5)';
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    function frame(ts) {
+      if (!playing) return;
+      if (!lastTs) lastTs = ts;
+      var dt = Math.min((ts - lastTs) / 1000, 0.05);
+      lastTs = ts;
+      t += dt;
+      if (t >= T) { t = T; playing = false; syncBtn(); }
+      updateNums();
+      draw();
+      if (playing) rafId = requestAnimationFrame(frame);
+    }
+
+    function play() {
+      if (t >= T) t = 0;
+      playing = true;
+      lastTs = 0;
+      syncBtn();
+      rafId = requestAnimationFrame(frame);
+    }
+
+    function pause() {
+      playing = false;
+      cancelAnimationFrame(rafId);
+      syncBtn();
+      updateNums();
+      draw();
+    }
+
+    function reset() {
+      playing = false;
+      cancelAnimationFrame(rafId);
+      t = 0;
+      syncBtn();
+      updateNums();
+      draw();
+    }
+
+    function resize() {
+      var r = wrap.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      DPR = Math.min(window.devicePixelRatio || 1, 2.5);
+      W = r.width; H = r.height;
+      cv.width = Math.round(W * DPR);
+      cv.height = Math.round(H * DPR);
+      ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+      draw();
+    }
+
+    btnPlay.addEventListener('click', function () { if (playing) pause(); else play(); });
+    btnReset.addEventListener('click', reset);
+
+    sv.addEventListener('input', function () {
+      v0 = parseFloat(sv.value);
+      T = Math.sqrt(2 * h / G);
+      syncInputs();
+      reset();
+    });
+    sh.addEventListener('input', function () {
+      h = parseFloat(sh.value);
+      T = Math.sqrt(2 * h / G);
+      syncInputs();
+      reset();
+    });
+
+    var ro = null;
+    if (window.ResizeObserver) {
+      ro = new ResizeObserver(resize);
+      ro.observe(wrap);
+    }
+    window.addEventListener('resize', resize);
+
+    btnReset.innerHTML = ICON_RESET;
+    syncBtn();
+    syncInputs();
+    updateNums();
+    resize();
+
+    return {
+      destroy: function () {
+        playing = false;
+        cancelAnimationFrame(rafId);
+        window.removeEventListener('resize', resize);
+        if (ro) ro.disconnect();
+        root.innerHTML = '';
+      }
+    };
+  }
+
+  /* ================= 演示悬浮窗控制（非模态 · 拖动 · 缩放 · 标注） ================= */
+  var demoCtrl = null;
+
+  function loadFwGeom() {
+    try {
+      var d = JSON.parse(localStorage.getItem(FW_GEOM_KEY) || 'null');
+      if (d && typeof d.x === 'number' && typeof d.y === 'number' && d.w > 0 && d.h > 0) return d;
+    } catch (err) {}
+    return null;
+  }
+
+  function saveFwGeom() {
+    if (!fw.rect) return;
+    try {
+      localStorage.setItem(FW_GEOM_KEY, JSON.stringify({
+        x: Math.round(fw.rect.x), y: Math.round(fw.rect.y),
+        w: Math.round(fw.rect.w), h: Math.round(fw.rect.h), preset: fw.preset, op: fw.opIdx
+      }));
+    } catch (err) {}
+  }
+
+  // 浮窗透明度档位：整窗背景 + 演示画布/读数一起半透，透出后面纸面的题目
+  var FW_OPACITY = [
+    { a: 1, blur: 0, label: '不透明' },
+    { a: 0.86, blur: 5, label: '浅透 86%' },
+    { a: 0.68, blur: 8, label: '中透 68%' },
+    { a: 0.5, blur: 10, label: '高透 50%' }
+  ];
+  function applyFwOpacity() {
+    var o = FW_OPACITY[fw.opIdx] || FW_OPACITY[0];
+    var el = $('fw');
+    el.style.setProperty('--fw-a', String(o.a));
+    el.style.setProperty('--fw-blur', o.blur + 'px');
+    var b = $('fwOpacity');
+    if (b) {
+      b.classList.toggle('is-on', fw.opIdx > 0);
+      b.title = '浮窗透明度：' + o.label;
+      b.setAttribute('aria-label', '浮窗透明度：' + o.label);
+    }
+  }
+
+  function defaultFwRect() {
+    var vw = window.innerWidth, vh = window.innerHeight;
+    var w = Math.round(Math.min(580, Math.max(380, vw * 0.48)));
+    var h = Math.round(Math.min(470, Math.max(340, vh * 0.58)));
+    return { x: vw - w - 16, y: Math.max(62, Math.round(vh * 0.085)), w: w, h: h };
+  }
+
+  function applyFwRect(r) {
+    fw.rect = r;
+    var el = $('fw');
+    if (el.hidden || fw.full) return;         // 隐藏或全屏时由 CSS 接管尺寸
+    var vw = window.innerWidth, vh = window.innerHeight;
+    r.w = Math.max(330, Math.min(r.w, vw - 16));
+    r.h = Math.max(280, Math.min(r.h, vh - 16));
+    r.x = Math.max(8, Math.min(r.x, vw - r.w - 8));
+    r.y = Math.max(8, Math.min(r.y, vh - r.h - 8));
+    el.style.left = r.x + 'px';
+    el.style.top = r.y + 'px';
+    el.style.width = r.w + 'px';
+    el.style.height = r.h + 'px';
+  }
+
+  function resizeFwInk() {
+    if (!fw.open) return;
+    var el = $('fw'), body = $('fwBody');
+    // 用布局尺寸（不受动画 transform 影响），与 canvas inset:0 的显示尺寸一致
+    var w = body.clientWidth, h = body.clientHeight;
+    if (!w || !h) return;
+    el.classList.toggle('is-narrow', w < 500);
+    var dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    if (fwSurf && Math.abs(w - fwSurf.W) < 0.5 && Math.abs(h - fwSurf.H) < 0.5 && fwSurf.dpr === dpr) return;
+    if (fwSurf) fwSurf.resize(w, h, dpr);
+  }
+
+  function setAnnot(on) {
+    fw.annot = !!on && fw.open;
+    $('fwInk').classList.toggle('is-on', fw.annot);
+    $('fwAnnot').classList.toggle('is-on', fw.annot);
+    if (fw.annot) resizeFwInk();
+    updateUndoBtn();
+  }
+
+  function openDemo(idx) {
+    var cfg = DEMOS[idx];
+    if (!cfg) return;
+    var el = $('fw');
+    var first = !fw.open || el.hidden;
+    fw.open = true;
+    fw.idx = idx;
+    if (first) {
+      var geom = loadFwGeom() || defaultFwRect();
+      fw.rect = { x: geom.x, y: geom.y, w: geom.w, h: geom.h };
+      fw.preset = typeof geom.preset === 'number' ? geom.preset : 1;
+      fw.opIdx = (typeof geom.op === 'number') ? Math.max(0, Math.min(FW_OPACITY.length - 1, Math.round(geom.op))) : 0;
+      fw.full = false;
+      el.hidden = false;
+      applyFwOpacity();
+      el.classList.remove('is-full');
+      syncFullBtn();
+      applyFwRect(fw.rect);
+      el.classList.remove('pop');
+      void el.offsetWidth;
+      el.classList.add('pop');
+    }
+    $('fwLabel').innerHTML = cfg.label;
+    setAnnot(false);
+    if (demoCtrl) { demoCtrl.destroy(); demoCtrl = null; }
+    $('fwDemo').innerHTML = '';
+    if (!Array.isArray(fwStore[idx])) fwStore[idx] = [];
+    fw.list = fwStore[idx];
+    demoCtrl = mountProjectile($('fwDemo'), cfg);
+    resizeFwInk();
+    if (fwSurf) fwSurf.redraw();
+    updateUndoBtn();
+  }
+
+  function closeDemo() {
+    if (demoCtrl) { demoCtrl.destroy(); demoCtrl = null; }
+    var el = $('fw');
+    fw.open = false;
+    fw.annot = false;
+    fw.full = false;
+    fw.list = [];
+    el.hidden = true;
+    el.classList.remove('is-full', 'pop', 'is-narrow');
+    $('fwInk').classList.remove('is-on');
+    $('fwAnnot').classList.remove('is-on');
+    syncFullBtn();
+    $('fwDemo').innerHTML = '';
+    updateUndoBtn();
+  }
+
+  // 全屏按钮只有符号：靠 .is-on 高亮 + title/aria-label 表达「全屏 / 还原」
+  function syncFullBtn() {
+    var b = $('fwFull');
+    if (!b) return;
+    b.classList.toggle('is-on', !!fw.full);
+    b.title = fw.full ? '还原' : '全屏';
+    b.setAttribute('aria-label', fw.full ? '退出全屏' : '全屏');
+  }
+
+  function toggleFull() {
+    if (!fw.open) return;
+    fw.full = !fw.full;
+    var el = $('fw');
+    el.classList.toggle('is-full', fw.full);
+    syncFullBtn();
+    if (!fw.full) {
+      el.style.left = fw.rect.x + 'px';
+      el.style.top = fw.rect.y + 'px';
+      el.style.width = fw.rect.w + 'px';
+      el.style.height = fw.rect.h + 'px';
+      applyFwRect(fw.rect);
+    }
+    // 支持元素级全屏的浏览器一并请求；iPad Safari 不支持时由 CSS 全屏兜底
+    try {
+      if (fw.full) {
+        if (!document.fullscreenElement && el.requestFullscreen) el.requestFullscreen().catch(function () {});
+      } else if (document.fullscreenElement) {
+        document.exitFullscreen().catch(function () {});
+      }
+    } catch (err) { /* 忽略 */ }
+    requestAnimationFrame(resizeFwInk);
+  }
+
+  var SIZE_PRESETS = [{ w: 410, h: 330 }, { w: 570, h: 460 }, { w: 780, h: 620 }];
+  function cycleSize() {
+    if (!fw.open) return;
+    if (fw.full) toggleFull();
+    fw.preset = (fw.preset + 1) % SIZE_PRESETS.length;
+    var p = SIZE_PRESETS[fw.preset];
+    var r = fw.rect;
+    var cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+    r.w = p.w;
+    r.h = p.h;
+    r.x = Math.round(cx - r.w / 2);
+    r.y = Math.round(cy - r.h / 2);
+    applyFwRect(r);
+    resizeFwInk();
+    saveFwGeom();
+  }
+
+  function bindFw() {
+    var el = $('fw'), head = $('fwHead'), grip = $('fwResize');
+    var drag = null, rs = null;
+
+    // 拖动（手指 / 鼠标；Pencil 不拖窗，避免写字误移）
+    head.addEventListener('pointerdown', function (e) {
+      if (e.target.closest('button')) return;
+      if (e.pointerType === 'pen') return;
+      if (!fw.open || fw.full) return;
+      e.preventDefault();
+      drag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, x: fw.rect.x, y: fw.rect.y };
+      try { head.setPointerCapture(e.pointerId); } catch (err) {}
+      el.classList.add('is-drag');
+    });
+    head.addEventListener('pointermove', function (e) {
+      if (!drag || e.pointerId !== drag.id) return;
+      e.preventDefault();
+      var r = fw.rect;
+      r.x = drag.x + (e.clientX - drag.sx);
+      r.y = drag.y + (e.clientY - drag.sy);
+      applyFwRect(r);
+    });
+    var endDrag = function (e) {
+      if (drag && e.pointerId === drag.id) { drag = null; el.classList.remove('is-drag'); saveFwGeom(); }
+    };
+    head.addEventListener('pointerup', endDrag);
+    head.addEventListener('pointercancel', endDrag);
+
+    // 右下角把手缩放
+    grip.addEventListener('pointerdown', function (e) {
+      if (e.pointerType === 'pen') return;
+      if (!fw.open || fw.full) return;
+      e.preventDefault();
+      e.stopPropagation();
+      rs = { id: e.pointerId, sx: e.clientX, sy: e.clientY, w: fw.rect.w, h: fw.rect.h };
+      try { grip.setPointerCapture(e.pointerId); } catch (err) {}
+      el.classList.add('is-resize');
+    });
+    grip.addEventListener('pointermove', function (e) {
+      if (!rs || e.pointerId !== rs.id) return;
+      e.preventDefault();
+      var r = fw.rect;
+      r.w = rs.w + (e.clientX - rs.sx);
+      r.h = rs.h + (e.clientY - rs.sy);
+      applyFwRect(r);
+    });
+    var endRs = function (e) {
+      if (rs && e.pointerId === rs.id) { rs = null; el.classList.remove('is-resize'); saveFwGeom(); }
+    };
+    grip.addEventListener('pointerup', endRs);
+    grip.addEventListener('pointercancel', endRs);
+
+    $('fwClose').addEventListener('click', closeDemo);
+    $('fwFull').addEventListener('click', toggleFull);
+    $('fwSize').addEventListener('click', cycleSize);
+    $('fwAnnot').addEventListener('click', function () { setAnnot(!fw.annot); });
+    $('fwOpacity').addEventListener('click', function () {
+      fw.opIdx = (fw.opIdx + 1) % FW_OPACITY.length;
+      applyFwOpacity();
+      saveFwGeom();
+    });
+
+    document.addEventListener('fullscreenchange', function () {
+      if (!document.fullscreenElement && fw.full && fw.open) {
+        fw.full = false;
+        el.classList.remove('is-full');
+        syncFullBtn();
+        el.style.left = fw.rect.x + 'px';
+        el.style.top = fw.rect.y + 'px';
+        el.style.width = fw.rect.w + 'px';
+        el.style.height = fw.rect.h + 'px';
+        applyFwRect(fw.rect);
+        requestAnimationFrame(resizeFwInk);
+      }
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && fw.open) {
+        if (fw.annot) { setAnnot(false); return; }    // Esc 先退出标注模式，再按才关窗
+        closeDemo();
+      }
+    });
+    document.querySelectorAll('.demo-btn').forEach(function (b) {
+      b.addEventListener('click', function () { openDemo(parseInt(b.getAttribute('data-demo'), 10)); });
+    });
+    if (window.ResizeObserver) {
+      new ResizeObserver(function () { resizeFwInk(); }).observe($('fwBody'));
+    }
+    window.addEventListener('resize', function () {
+      if (!fw.open) return;
+      if (!fw.full && fw.rect) applyFwRect(fw.rect);
+      resizeFwInk();
+    });
+  }
+
+  /* ================= 启动 ================= */
+  function init() {
+    loadInk();
+    pageSurf = canvases.map(function (cv, i) {
+      return inkSurface(cv, {
+        list: function () { return ink.strokes[i]; },
+        enabled: function () { return true; },
+        demoHit: true
+      });
+    });
+    fwSurf = inkSurface($('fwInk'), {
+      list: function () { return fw.list; },
+      enabled: function () { return fw.open && fw.annot; }
+    });
+    bindToolbar();
+    bindPenSettings();
+    bindFw();
+    layout();
+    showPage(0);
+    // 防抖写入落盘兜底：切后台 / 离开页面时立即写一次
+    window.addEventListener('pagehide', writeInkNow);
+    document.addEventListener('visibilitychange', function () { if (document.hidden) writeInkNow(); });
+    window.addEventListener('resize', layout);
+    window.addEventListener('orientationchange', function () { setTimeout(layout, 260); });
+
+    // 首次提示（每次会话只出现一次），5 秒后淡出
+    var showHint = true;
+    try {
+      if (sessionStorage.getItem(STORE_KEY + ':hint')) showHint = false;
+      else sessionStorage.setItem(STORE_KEY + ':hint', '1');
+    } catch (err) { /* 私有模式下仍显示 */ }
+    if (showHint) {
+      setTimeout(function () {
+        var h = $('hint');
+        if (h) { h.classList.add('fade'); setTimeout(function () { if (h.parentNode) h.parentNode.removeChild(h); }, 600); }
+      }, 5200);
+    } else {
+      var h0 = $('hint');
+      if (h0 && h0.parentNode) h0.parentNode.removeChild(h0);
+    }
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})();
+</script>
+</body>
+</html>
