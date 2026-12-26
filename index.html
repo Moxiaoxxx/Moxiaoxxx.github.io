@@ -163,13 +163,20 @@
   .hint.fade{opacity:0; transform:translateX(-50%) translateY(6px)}
 
   /* ============ 演示悬浮窗（非模态 · 可拖动 · 可缩放 · 可标注） ============ */
+  /* 玻璃质感：窗壳/标题/读数/滑杆/按钮都是半透明磨砂玻璃，只有中间的演示画布（主要图像）保持不透明 */
   .fw{
     position:fixed; left:0; top:0; z-index:45; display:flex; flex-direction:column;
-    --fw-a:1; --fw-blur:0px;
+    --fw-a:.62; --fw-sa:.48; --fw-blur:16px;
     width:560px; height:450px; border-radius:22px; overflow:hidden;
-    background:rgba(251,248,242,var(--fw-a));
-    -webkit-backdrop-filter:blur(var(--fw-blur)); backdrop-filter:blur(var(--fw-blur));
-    box-shadow:0 24px 60px rgba(20,28,26,.30), 0 2px 8px rgba(20,28,26,.16), 0 0 0 1px rgba(55,65,62,.10);
+    background:
+      linear-gradient(180deg, rgba(255,255,255,.24), rgba(255,255,255,0) 36%),
+      rgba(252,249,243,var(--fw-a));
+    -webkit-backdrop-filter:blur(var(--fw-blur)) saturate(1.22);
+    backdrop-filter:blur(var(--fw-blur)) saturate(1.22);
+    box-shadow:
+      0 24px 60px rgba(20,28,26,.26), 0 2px 8px rgba(20,28,26,.12),
+      0 0 0 1px rgba(55,65,62,.10),
+      inset 0 1px 0 rgba(255,255,255,.75), inset 0 0 0 1px rgba(255,255,255,.28);
     will-change:left, top, width, height;
   }
   .fw[hidden]{display:none}
@@ -180,7 +187,7 @@
     padding:8px 8px 6px 15px; cursor:grab; touch-action:none;
   }
   .fw-head:active{cursor:grabbing}
-  .fw-label{flex:1; min-width:0; font-size:12.5px; font-weight:650; color:var(--dim); letter-spacing:.04em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .fw-label{flex:1; min-width:0; font-size:12.5px; font-weight:650; color:#7e8b85; letter-spacing:.04em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
   .fw-label b{color:var(--ink)}
   /* 浮窗按钮一律只留符号：无框、无底色、小圆点，悬停/按下才显形 */
   .fw-actions{display:flex; align-items:center; gap:2px; flex:none}
@@ -191,9 +198,9 @@
     transition:background .12s ease, color .12s ease, opacity .12s ease;
   }
   .fw-btn svg{width:16px; height:16px; display:block}
-  .fw-btn:hover{opacity:1; background:rgba(55,65,62,.06)}
-  .fw-btn:active{background:rgba(55,65,62,.1); opacity:1}
-  .fw-btn.is-on{background:var(--teal-soft); color:var(--teal-deep); opacity:1}
+  .fw-btn:hover{opacity:1; background:rgba(255,255,255,.46)}
+  .fw-btn:active{background:rgba(255,255,255,.62); opacity:1}
+  .fw-btn.is-on{background:rgba(95,135,127,.16); color:var(--teal-deep); opacity:1; box-shadow:inset 0 0 0 1px rgba(95,135,127,.22)}
   .fw-body{position:relative; flex:1; min-height:0; padding:0 12px 12px 12px}
   .fw-demo{width:100%; height:100%}
   .fw-ink{position:absolute; inset:0; z-index:3; width:100%; height:100%; pointer-events:none; touch-action:none; display:block}
@@ -204,7 +211,7 @@
     background:linear-gradient(135deg, transparent 0 52%, rgba(55,65,62,.30) 52% 56%, transparent 56% 64%, rgba(55,65,62,.30) 64% 68%, transparent 68%);
     border-bottom-right-radius:22px;
   }
-  .fw.is-full{left:0!important; top:0!important; width:100vw!important; height:100dvh!important; border-radius:0; z-index:70; padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom); box-shadow:none; --fw-a:1!important; --fw-blur:0px!important}
+  .fw.is-full{left:0!important; top:0!important; width:100vw!important; height:100dvh!important; border-radius:0; z-index:70; padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom); box-shadow:none; --fw-a:1!important; --fw-sa:.72!important; --fw-blur:0px!important}
   .fw.is-full .fw-resize{display:none}
   /* 小窗紧凑排版：保持读数一行、滑块一行，把高度留给演示画布 */
   .fw.is-narrow .d-wrap{gap:6px}
@@ -251,15 +258,16 @@
   .d-chip,.d-ro .k,.d-ro .v,.d-sl output{font-family:"Times New Roman","Songti SC","STSong","SimSun",serif}
   .d-chip i,.d-ro .k{font-style:italic}
   .d-chips{display:flex; gap:8px; flex-wrap:wrap; flex:none}
-  .d-chip{font-size:12.5px; color:#68746f; background:rgba(243,238,228,var(--fw-a,1)); border:1px solid rgba(55,65,62,.12); padding:3px 12px; border-radius:999px; font-variant-numeric:tabular-nums}
+  .d-chip{font-size:12.5px; color:#5f6c66; background:rgba(255,255,255,var(--fw-sa,.48)); border:1px solid rgba(255,255,255,.62); padding:3px 12px; border-radius:999px; font-variant-numeric:tabular-nums; box-shadow:0 1px 2px rgba(20,28,26,.05)}
   .d-chip b{color:#37413e; font-weight:700}
-  .d-canvas{position:relative; flex:1; min-height:0; border:1px solid rgba(55,65,62,.12); border-radius:18px; overflow:hidden; background:linear-gradient(180deg,rgba(255,253,248,var(--fw-a,1)) 0%, rgba(248,242,232,var(--fw-a,1)) 100%)}
+  /* 主要图像内容：演示画布保持不透明，像一块放在磨砂玻璃上的白卡 */
+  .d-canvas{position:relative; flex:1; min-height:0; border:1px solid rgba(55,65,62,.10); border-radius:18px; overflow:hidden; background:linear-gradient(180deg,#fffdf8 0%, #f8f2e8 100%); box-shadow:0 1px 0 rgba(255,255,255,.75), 0 10px 24px rgba(20,28,26,.14)}
   .d-canvas canvas{position:absolute; inset:0; width:100%; height:100%; display:block}
   .d-readouts{display:grid; grid-template-columns:repeat(5,1fr); gap:8px; flex:none}
-  .d-ro{background:rgba(246,241,231,var(--fw-a,1)); border:1px solid rgba(55,65,62,.10); border-radius:14px; padding:6px 10px; display:flex; flex-direction:column; gap:1px; min-width:0}
-  .d-ro .k{font-size:11px; color:#8a958f; line-height:1.2}
+  .d-ro{background:rgba(255,255,255,var(--fw-sa,.48)); border:1px solid rgba(255,255,255,.62); border-radius:14px; padding:6px 10px; display:flex; flex-direction:column; gap:1px; min-width:0; box-shadow:0 1px 2px rgba(20,28,26,.05)}
+  .d-ro .k{font-size:11px; color:#7f8c86; line-height:1.2}
   .d-ro .v{font-size:17px; font-weight:700; font-variant-numeric:tabular-nums; line-height:1.15; white-space:nowrap}
-  .d-ro .u{font-size:10.5px; color:#8a958f; font-weight:500; margin-left:3px}
+  .d-ro .u{font-size:10.5px; color:#7f8c86; font-weight:500; margin-left:3px}
   .d-row{display:flex; align-items:center; gap:16px; flex:none; flex-wrap:wrap}
   .d-sliders{flex:1 1 340px; display:grid; grid-template-columns:1fr 1fr; gap:4px 22px; min-width:0}
   .d-sl{display:flex; align-items:center; gap:10px; min-width:0}
@@ -270,8 +278,8 @@
   .d-btn{width:44px; height:44px; border-radius:50%; border:none; display:grid; place-items:center; cursor:pointer; padding:0}
   .d-btn:active{transform:scale(.94)}
   .d-btn svg{width:19px; height:19px; display:block}
-  .d-btn.play{background:#5f877f; color:#fff; box-shadow:0 6px 14px rgba(95,135,127,.32)}
-  .d-btn.reset{background:#efe9dd; color:#5f6c66}
+  .d-btn.play{background:rgba(95,135,127,.86); color:#fff; box-shadow:0 6px 14px rgba(95,135,127,.26), inset 0 1px 0 rgba(255,255,255,.30)}
+  .d-btn.reset{background:rgba(255,255,255,.50); color:#5f6c66; box-shadow:inset 0 0 0 1px rgba(255,255,255,.66), 0 2px 6px rgba(20,28,26,.06)}
 
   @media (max-width:640px){
     .brand small{display:none}
@@ -1293,21 +1301,23 @@
     } catch (err) {}
   }
 
-  // 浮窗透明度档位：整窗背景 + 演示画布/读数一起半透，透出后面纸面的题目
+  // 浮窗透明度档位：默认是「半透玻璃」——窗壳、标题、读数、控件都半透明（透出后面纸面的题目），
+  // 唯独中间演示画布（主要图像）始终保持不透明；点按钮只改玻璃透明度，画布不变
   var FW_OPACITY = [
-    { a: 1, blur: 0, label: '不透明' },
-    { a: 0.86, blur: 5, label: '浅透 86%' },
-    { a: 0.68, blur: 8, label: '中透 68%' },
-    { a: 0.5, blur: 10, label: '高透 50%' }
+    { a: 0.62, sa: 0.48, blur: 16, label: '半透 62%（默认）' },
+    { a: 0.80, sa: 0.64, blur: 12, label: '浅透 80%' },
+    { a: 0.46, sa: 0.36, blur: 18, label: '中透 46%' },
+    { a: 0.30, sa: 0.24, blur: 20, label: '高透 30%' }
   ];
   function applyFwOpacity() {
     var o = FW_OPACITY[fw.opIdx] || FW_OPACITY[0];
     var el = $('fw');
     el.style.setProperty('--fw-a', String(o.a));
+    el.style.setProperty('--fw-sa', String(o.sa));
     el.style.setProperty('--fw-blur', o.blur + 'px');
     var b = $('fwOpacity');
     if (b) {
-      b.classList.toggle('is-on', fw.opIdx > 0);
+      b.classList.toggle('is-on', fw.opIdx > 0);   // 偏离默认「半透」才点亮
       b.title = '浮窗透明度：' + o.label;
       b.setAttribute('aria-label', '浮窗透明度：' + o.label);
     }
