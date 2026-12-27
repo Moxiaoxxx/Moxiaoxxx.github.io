@@ -162,16 +162,6 @@
   }
   .hint.fade{opacity:0; transform:translateX(-50%) translateY(6px)}
 
-  /* ============ 形状矫正提示 ============ */
-  .toast{
-    position:fixed; left:50%; bottom:calc(max(14px, env(safe-area-inset-bottom)) + 68px);
-    transform:translateX(-50%) translateY(6px); z-index:60;
-    padding:8px 15px; border-radius:999px; white-space:nowrap; max-width:calc(100vw - 24px); overflow:hidden; text-overflow:ellipsis;
-    background:rgba(63,107,98,.94); color:#fff; font-size:12.5px; font-weight:600; letter-spacing:.02em;
-    box-shadow:0 8px 24px rgba(55,65,62,.22);
-    opacity:0; pointer-events:none; transition:opacity .18s ease, transform .18s ease;
-  }
-  .toast.show{opacity:1; transform:translateX(-50%) translateY(0)}
 
   /* ============ 演示悬浮窗（非模态 · 可拖动 · 可缩放 · 可标注） ============ */
   /* 玻璃质感：窗壳/标题/读数/滑杆/按钮都是半透明磨砂玻璃，只有中间的演示画布（主要图像）保持不透明 */
@@ -385,7 +375,7 @@
   <button class="tbtn" data-tool="er" aria-label="橡皮">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.6 14.4l7.9-7.9a1.9 1.9 0 0 1 2.7 0l2.9 2.9a1.9 1.9 0 0 1 0 2.7L12 18.2H8.3l-3.7-3.8z"/><path d="M9.3 9.6l5.1 5.1"/></svg>
   </button>
-  <button class="tbtn is-on" id="shapeBtn" aria-label="形状矫正" title="形状矫正：写完停顿自动拟合直线/圆/矩形/三角形">
+  <button class="tbtn is-on" id="shapeBtn" aria-label="形状矫正">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.8 19.2L9 8.6l5.2 10.6z"/><circle cx="17.6" cy="7.2" r="3.1"/></svg>
   </button>
   <span class="tsep"></span>
@@ -424,8 +414,7 @@
   <div class="pp-diag pp-sub" id="ppInput">输入通道：笔指针 0 笔 · 触控兜底 0 笔</div>
 </div>
 
-<div class="hint" id="hint">Apple Pencil 直接书写 · 写完停顿自动矫正形状，拖端点微调 · 点 ▶ 打开演示</div>
-<div class="toast" id="toast" role="status"></div>
+<div class="hint" id="hint">Apple Pencil 直接在讲义和浮窗上书写 · 点题旁淡色 ▶ 弹出演示浮窗</div>
 
 <!-- ============ 演示悬浮窗 ============ -->
 <div class="fw" id="fw" hidden>
@@ -561,16 +550,40 @@ function recognizeShape(pts, Wp) {
   if (D < Math.max(0.035, 22 / Wp)) { _why = 'small'; return null; }
 
   var gap = _dist(P[0], P[n - 1]);
-  var closed = gap <= Math.max(0.03, 0.17 * D) && gap <= 0.17 * L;
+  var closed = gap <= Math.max(0.03, 0.24 * D) && gap <= 0.20 * L;
   if (closed) {
     P = trimOverlapClosed(P);
-    return recognizeClosed(P, D, Wp);
+    var rc = recognizeClosed(P, D, Wp);
+    if (rc) return rc;
   }
-  var S = smoothOpen(P, 2);
+  // 开放/未完全闭合：先按弧长均匀重采样再平滑（Apple Pencil 高采样噪声会让原始折线长度虚高，必须先重采样）
+  var Q = resampleOpen(P, _clamp(Math.round(L / 0.0035), 24, 140));
+  var S = smoothOpen(Q, 3);
   var Ls = 0;
   for (i = 1; i < S.length; i++) Ls += _dist(S[i - 1], S[i]);
   if (Ls < Lmin) return null;
-  return recognizeOpen(S, Ls, D, Wp);
+  var lo = recognizeOpen(S, Ls, D, Wp);
+  if (lo) return lo;
+  return classifyOpenEllipse(S, D, Wp);
+}
+
+// 开放折线按等弧长重采样为 M 个点（首尾保留）
+function resampleOpen(P, M) {
+  var n = P.length, i;
+  if (n < 2) return P.slice();
+  var seg = new Array(n - 1), total = 0;
+  for (i = 0; i < n - 1; i++) { seg[i] = _dist(P[i], P[i + 1]); total += seg[i]; }
+  if (total <= 1e-9) return P.slice();
+  var out = [], s = 0, acc = 0;
+  for (var k = 0; k < M; k++) {
+    var target = total * k / (M - 1);
+    while (s < n - 2 && acc + seg[s] < target) { acc += seg[s]; s++; }
+    var a = P[s], b = P[s + 1];
+    var t = seg[s] > 1e-12 ? (target - acc) / seg[s] : 0;
+    t = _clamp(t, 0, 1);
+    out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+  }
+  return out;
 }
 
 // 闭合笔画画过头了（终点越过起点又走一段）：截到离起点最近的那次经过
@@ -609,7 +622,7 @@ function recognizeOpen(P, L, D, Wp) {
   var a = P[0], b = P[n - 1];
   var chord = _dist(a, b);
   if (chord < Math.max(0.032, 24 / Wp)) { _why = 'line-short'; return null; }
-  if (L / chord > 1.085) { _why = 'line-curvy L/c=' + (L / chord).toFixed(3); return null; }
+  if (L / chord > 1.15) { _why = 'line-curvy L/c=' + (L / chord).toFixed(3); return null; }
   var ux = (b[0] - a[0]) / chord, uy = (b[1] - a[1]) / chord;
   var maxDev = 0, sum2 = 0;
   for (var i = 1; i < n - 1; i++) {
@@ -619,9 +632,10 @@ function recognizeOpen(P, L, D, Wp) {
     sum2 += perp * perp;
   }
   var rms = Math.sqrt(sum2 / Math.max(1, n - 2));
-  var tol = Math.max(3 / Wp, 0.045 * chord);
+  var tol = Math.max(6 / Wp, 0.055 * chord);
   if (maxDev > tol) { _why = 'line-dev ' + (maxDev * Wp).toFixed(1) + 'px > ' + (tol * Wp).toFixed(1); return null; }
-  if (rms > tol * 0.55) { _why = 'line-rms ' + (rms * Wp).toFixed(1); return null; }
+  var tolRms = Math.max(2.8 / Wp, 0.02 * chord);
+  if (rms > tolRms) { _why = 'line-rms ' + (rms * Wp).toFixed(1) + ' > ' + (tolRms * Wp).toFixed(1); return null; }
   var A = [a[0], a[1]], B = [b[0], b[1]];
   var deg = Math.atan2(B[1] - A[1], B[0] - A[0]) * 180 / Math.PI;
   var norm = ((deg % 180) + 180) % 180;
@@ -777,15 +791,29 @@ function classifyEllipse(Q) {
   _why = 'ell ' + (ef ? ('rms=' + ef.rms.toFixed(3) + ' max=' + ef.max.toFixed(2) + ' ratio=' + (ef.a / ef.b).toFixed(2)) : 'null');
   if (!ef) return null;
   var ratio = ef.a / ef.b;
-  if (ratio >= 0.26 && ef.rms < 0.10 && ef.max < 0.30) {
-    if (ratio <= 1.18) {
-      var cf = fitCircle(Q) || { cx: ef.cx, cy: ef.cy, r: (ef.a + ef.b) / 2, rms: ef.rms, max: ef.max };
-      if (cf.rms < 0.095 && cf.max < 0.30) return { k: 'circle', cx: cf.cx, cy: cf.cy, r: cf.r, ang: 0 };
-    } else {
-      return { k: 'ellipse', cx: ef.cx, cy: ef.cy, a: ef.a, b: ef.b, ang: ef.ang };
+  if (ratio >= 0.26 && ef.rms < 0.13 && ef.max < 0.38) {
+    // 手绘圆往往略扁（长短轴差 10%~30%），按圆处理更符合“画圆”的意图；明显细长才保留椭圆
+    if (ratio <= 1.32) {
+      var cf = fitCircle(Q);
+      if (cf && cf.rms < 0.125 && cf.max < 0.38) return { k: 'circle', cx: cf.cx, cy: cf.cy, r: cf.r, ang: 0 };
     }
+    return { k: 'ellipse', cx: ef.cx, cy: ef.cy, a: ef.a, b: ef.b, ang: ef.ang };
   }
   return null;
+}
+
+// 未完全闭合、但绕中心覆盖了绝大部分圆周（缺口 < 约 60°）→ 仍按圆/椭圆
+function classifyOpenEllipse(Q, D, Wp) {
+  var res = classifyEllipse(Q);
+  if (!res) return null;
+  var cx = res.cx, cy = res.cy, i, angs = [];
+  for (i = 0; i < Q.length; i++) angs.push(Math.atan2(Q[i][1] - cy, Q[i][0] - cx));
+  angs.sort(function (a, b) { return a - b; });
+  var maxGap = angs[0] + 2 * Math.PI - angs[angs.length - 1];
+  for (i = 1; i < angs.length; i++) { var g = angs[i] - angs[i - 1]; if (g > maxGap) maxGap = g; }
+  var cover = 2 * Math.PI - maxGap;
+  if (cover < 5.15) { _why += ' cover=' + Math.round(cover * 57.3); return null; }
+  return res;
 }
 function recognizeClosed(P, D, Wp) {
   var Q = resampleClosed(P, M_CLOSED);
@@ -1014,37 +1042,61 @@ function fitParallelogram(V) {
 }
 
   var shapeOn = true;
-  var SHAPE_IDLE_MS = 650;        // 收笔后停顿多久自动矫正
+  var SHAPE_DWELL_MS = 1500;      // 落笔（笔不松开也算）原地停留多久自动矫正
   var SHAPE_MIN_PX = 36;          // 太短的笔画不矫正（避免把汉字短笔画拉直）
+  var SHAPE_MOVE_PX = 5;          // 离上次停留位置超过这个距离视为还在写，重新计时
   var shapeTimer = 0, shapePending = null;
 
   function cancelPendingShape() {
     if (shapeTimer) { clearTimeout(shapeTimer); shapeTimer = 0; }
+    if (shapePending && shapePending.surf && shapePending.surf.clearDwell) shapePending.surf.clearDwell();
     shapePending = null;
   }
 
-  var toastT = 0;
-  function showToast(msg) {
-    var el = $('toast');
-    if (!el) return;
-    el.textContent = msg;
-    var hintEl = $('hint');
-    if (hintEl && hintEl.parentNode) hintEl.parentNode.removeChild(hintEl);  // 提示条和首次使用提示不同时叠在一起
-    el.classList.add('show');
-    if (toastT) clearTimeout(toastT);
-    toastT = setTimeout(function () { toastT = 0; el.classList.remove('show'); }, 1700);
+  function restartDwellTimer(ms) {
+    if (shapeTimer) { clearTimeout(shapeTimer); shapeTimer = 0; }
+    shapeTimer = setTimeout(dwellTick, Math.max(16, ms || SHAPE_DWELL_MS));
   }
 
-  function shapeName(s) {
-    if (s.k === 'line') return '直线';
-    if (s.k === 'circle') return '圆';
-    if (s.k === 'ellipse') return '椭圆';
-    if (s.k === 'rect') return '矩形';
-    if (s.k === 'poly') {
-      var n = s.pts ? s.pts.length : 3;
-      return n === 3 ? '三角形' : n === 4 ? '四边形' : n === 5 ? '五边形' : n === 6 ? '六边形' : (n + ' 边形');
+  // 起笔时登记这一笔；笔还按在屏幕上、停住不动也会在 1.5s 后矫正
+  function armDwellShape(surf, stroke, nx, ny) {
+    cancelPendingShape();
+    if (!shapeOn || !stroke || stroke.t !== 'pen' || !stroke.pts || !stroke.pts.length) return;
+    shapePending = { surf: surf, stroke: stroke, tried: false };
+    surf.initDwell(stroke, nx, ny, Date.now());
+    restartDwellTimer(SHAPE_DWELL_MS);
+  }
+
+  function dwellTick() {
+    shapeTimer = 0;
+    var job = shapePending;
+    if (!job) return;
+    var sf = job.surf, stroke = job.stroke;
+    if (!shapeOn || !sf || !stroke || !sf.isAlive()) { cancelPendingShape(); return; }
+    var idle = sf.dwellIdle();
+    if (idle < SHAPE_DWELL_MS - 8) { restartDwellTimer(SHAPE_DWELL_MS - idle); return; }
+    var arr = sf.getList();
+    var idx = arr ? arr.indexOf(stroke) : -1;
+    if (idx < 0) { cancelPendingShape(); return; }
+    var live = sf.isCur(stroke);
+    if (job.tried) {
+      if (live) restartDwellTimer(SHAPE_DWELL_MS);   // 还在写：等再次移动或下一次停留
+      else cancelPendingShape();
+      return;
     }
-    return '形状';
+    var pts = stroke.pts, len = 0, i;
+    for (i = 1; pts && i < pts.length; i++) len += _dist(pts[i], pts[i - 1]);
+    var res = null;
+    if (pts && pts.length >= 3 && (!sf.W || len * sf.W >= SHAPE_MIN_PX)) res = recognizeShape(pts, sf.W);
+    var sh = res ? makeShapeFromStroke(res, stroke) : null;
+    if (!sh || !sf.convertDwell(stroke, sh)) {
+      job.tried = true;
+      if (live) restartDwellTimer(SHAPE_DWELL_MS);
+      else cancelPendingShape();
+      return;
+    }
+    sf.clearDwell();
+    shapePending = null;
   }
 
   // 把识别结果 + 原笔画转成可落盘、可渲染、可拖手柄的形状对象（坐标沿用归一化：x,y 都除以画布宽 W）
@@ -1193,36 +1245,6 @@ function fitParallelogram(V) {
       if (best) return best;
     }
     return null;
-  }
-
-  function scheduleShape(surf, stroke) {
-    cancelPendingShape();
-    if (!shapeOn || !stroke || stroke.t !== 'pen' || !stroke.pts || stroke.pts.length < 3) return;
-    var pts = stroke.pts, len = 0, i;
-    for (i = 1; i < pts.length; i++) len += _dist(pts[i], pts[i - 1]);
-    if (surf.W && len * surf.W < SHAPE_MIN_PX) return;
-    shapePending = { surf: surf, stroke: stroke };
-    shapeTimer = setTimeout(function () {
-      shapeTimer = 0;
-      var job = shapePending;
-      shapePending = null;
-      if (!job || !shapeOn) return;
-      var sf = job.surf;
-      if (!sf || !sf.isAlive()) return;
-      var arr = sf.getList();
-      if (!arr) return;
-      var idx = arr.indexOf(job.stroke);
-      if (idx < 0) return;
-      var res = recognizeShape(job.stroke.pts, sf.W);
-      if (!res) return;
-      var sh = makeShapeFromStroke(res, job.stroke);
-      if (!sh) return;
-      arr[idx] = sh;
-      sf.selectShape(sh);
-      saveInk();
-      updateUndoBtn();
-      showToast('已矫正为' + shapeName(sh) + ' · 拖动端点微调');
-    }, SHAPE_IDLE_MS);
   }
 
   function clearSelAll() {
@@ -1472,6 +1494,32 @@ function fitParallelogram(V) {
 
     S.getList = opts.list;
     S.isAlive = function () { return !opts.alive || !!opts.alive(); };
+
+    // 落笔停留计时：从起笔/最近一次明显移动开始算；笔停住不动（哪怕还没松开）就到点矫正
+    var dwellStroke = null, dwellRef = null, dwellLast = 0;
+    S.initDwell = function (st, nx, ny, now) { dwellStroke = st; dwellRef = [nx, ny]; dwellLast = now; };
+    S.clearDwell = function () { dwellStroke = null; dwellRef = null; dwellLast = 0; };
+    S.dwellIdle = function () { return dwellLast ? (Date.now() - dwellLast) : 1e9; };
+    S.isCur = function (st) { return S.cur === st; };
+    // 把识别出的形状原地替换原笔画；若笔还没松开也立即收尾这一笔，后续 move/up 全部忽略
+    S.convertDwell = function (stroke, sh) {
+      var arr = opts.list() || [];
+      var idx = arr.indexOf(stroke);
+      if (idx < 0) return false;
+      var live = (S.cur === stroke);
+      arr[idx] = sh;
+      if (live) {
+        if (S.raf) { cancelAnimationFrame(S.raf); S.raf = 0; }
+        S.cur = null;
+        S.pid = null;
+        S.touchId = null;
+      }
+      S.sel = sh;
+      S.redraw();
+      saveInk();
+      updateUndoBtn();
+      return true;
+    };
     S.selectShape = function (sh) {
       S.sel = sh || null;
       S.redraw();
@@ -1483,6 +1531,8 @@ function fitParallelogram(V) {
     };
 
     S.resize = function (w, h, dpr) {
+      if (shapePending && shapePending.surf === S) cancelPendingShape();
+      S.clearDwell();
       if (S.drag) stopDrag(false);
       if (S.sel) S.sel = null;
       S.W = w; S.H = h; S.dpr = dpr;
@@ -1534,7 +1584,6 @@ function fitParallelogram(V) {
         blitLayer();
       }
       saveInk();
-      if (s.t === 'pen') scheduleShape(S, s);
       if (s.t === 'pen' && S.pMax > 0) showPenDiag(S.pMin, S.pMax);
       updateInputDiag();
       updateUndoBtn();
@@ -1564,17 +1613,19 @@ function fitParallelogram(V) {
       if (raw > 0) { S.pMin = raw; S.pMax = raw; } else { S.pMin = 1; S.pMax = 0; }
       S.lastP = p;
       var wAmt = widthFor(tool, p);
+      var nx0 = (cx - r.left) / S.W, ny0 = (cy - r.top) / S.W;
       S.cur = {
         t: tool,
         c: tool === 'hl' ? '#e7b54a' : ink.color,
         w: wAmt,
-        pts: [[(cx - r.left) / S.W, (cy - r.top) / S.W, p, wAmt]]
+        pts: [[nx0, ny0, p, wAmt]]
       };
       opts.list().push(S.cur);
       if (hadSel) buildLayer();              // 把刚释放的选中形状画回层里
       blitLayer();
       drawLiveCur();
       updateUndoBtn();
+      if (tool === 'pen') armDwellShape(S, S.cur, nx0, ny0);
       if (opts.onBegin) opts.onBegin();
       return true;
     }
@@ -1593,7 +1644,16 @@ function fitParallelogram(V) {
       }
       var pp = raw > 0 ? raw : S.lastP;
       var wAmt = widthFor(s.t, S.lastP);
-      s.pts.push([(cx - r.left) / S.W, (cy - r.top) / S.W, pp, wAmt]);
+      var nx = (cx - r.left) / S.W, ny = (cy - r.top) / S.W;
+      s.pts.push([nx, ny, pp, wAmt]);
+      if (dwellStroke === s && dwellRef) {
+        var mdx = (nx - dwellRef[0]) * S.W, mdy = (ny - dwellRef[1]) * S.W;
+        if (mdx * mdx + mdy * mdy >= SHAPE_MOVE_PX * SHAPE_MOVE_PX) {
+          dwellRef[0] = nx; dwellRef[1] = ny;
+          dwellLast = Date.now();
+          if (shapePending && shapePending.stroke === s) shapePending.tried = false;
+        }
+      }
     }
 
     /* ---- 形状选中后的手柄拖动（笔、手指、鼠标都能拖；不动 S.cur，不触发写字） ---- */
@@ -1863,12 +1923,14 @@ function fitParallelogram(V) {
   function bindToolbar() {
     document.querySelectorAll('.tbtn[data-tool]').forEach(function (b) {
       b.addEventListener('click', function () {
+        cancelPendingShape();
         ink.tool = b.getAttribute('data-tool');
         document.querySelectorAll('.tbtn[data-tool]').forEach(function (x) { x.classList.toggle('is-on', x === b); });
       });
     });
     document.querySelectorAll('.swatch').forEach(function (b) {
       b.addEventListener('click', function () {
+        cancelPendingShape();
         ink.color = b.getAttribute('data-color');
         document.querySelectorAll('.swatch').forEach(function (x) { x.classList.toggle('is-on', x === b); });
         // 选颜色时自动切回钢笔
@@ -1881,7 +1943,6 @@ function fitParallelogram(V) {
       cancelPendingShape();
       $('shapeBtn').classList.toggle('is-on', shapeOn);
       if (!shapeOn) clearSelAll();
-      showToast(shapeOn ? '形状矫正：开 · 写完停顿自动拟合' : '形状矫正：关');
       saveInk();
     });
     $('undoBtn').addEventListener('click', function () {
@@ -2518,7 +2579,7 @@ function fitParallelogram(V) {
       onBegin: function () { lastInk = 'fw'; updateUndoBtn(); }
     });
     $('shapeBtn').classList.toggle('is-on', shapeOn);
-    document.addEventListener('pointerdown', cancelPendingShape, true);
+    document.addEventListener('pointerdown', function (e) { if (e.pointerType !== 'touch') cancelPendingShape(); }, true);
     bindToolbar();
     bindPenSettings();
     bindFw();
