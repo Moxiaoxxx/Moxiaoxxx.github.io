@@ -619,24 +619,39 @@ function smoothOpen(P, passes) {
 /* ---------------- 开放笔画 → 直线 ---------------- */
 function recognizeOpen(P, L, D, Wp) {
   var n = P.length;
+  if (n < 3) return null;
   var a = P[0], b = P[n - 1];
   var chord = _dist(a, b);
-  if (chord < Math.max(0.032, 24 / Wp)) { _why = 'line-short'; return null; }
-  if (L / chord > 1.15) { _why = 'line-curvy L/c=' + (L / chord).toFixed(3); return null; }
-  var ux = (b[0] - a[0]) / chord, uy = (b[1] - a[1]) / chord;
-  var maxDev = 0, sum2 = 0;
-  for (var i = 1; i < n - 1; i++) {
-    var dx = P[i][0] - a[0], dy = P[i][1] - a[1];
+  if (chord < Math.max(0.03, 22 / Wp)) { _why = 'line-short'; return null; }
+  if (L / chord > 1.22) { _why = 'line-curvy L/c=' + (L / chord).toFixed(3); return null; }
+  // 对中间主体做正交直线拟合：手绘直线常有轻微弓形或起收笔小钩，用 PCA 直线 + 两端投影更稳
+  var trim = n >= 16 ? Math.max(1, Math.floor(n * 0.07)) : 0;
+  var core = P.slice(trim, n - trim);
+  var ln = fitLine(core.length >= 4 ? core : P);
+  if (!ln) { _why = 'line-nofit'; return null; }
+  var ux = ln.dx, uy = ln.dy;
+  var sum2 = 0, maxDev = 0, cnt = 0, endDev = 0, tmin = 1e9, tmax = -1e9, i;
+  for (i = 0; i < n; i++) {
+    var dx = P[i][0] - ln.px, dy = P[i][1] - ln.py;
+    var t = dx * ux + dy * uy;
+    if (t < tmin) tmin = t;
+    if (t > tmax) tmax = t;
     var perp = Math.abs(dx * uy - dy * ux);
-    if (perp > maxDev) maxDev = perp;
-    sum2 += perp * perp;
+    if (i >= trim && i < n - trim) {
+      if (perp > maxDev) maxDev = perp;
+      sum2 += perp * perp; cnt++;
+    } else if (perp > endDev) endDev = perp;
   }
-  var rms = Math.sqrt(sum2 / Math.max(1, n - 2));
-  var tol = Math.max(6 / Wp, 0.055 * chord);
-  if (maxDev > tol) { _why = 'line-dev ' + (maxDev * Wp).toFixed(1) + 'px > ' + (tol * Wp).toFixed(1); return null; }
-  var tolRms = Math.max(2.8 / Wp, 0.02 * chord);
+  var rms = Math.sqrt(sum2 / Math.max(1, cnt));
+  var tolMax = Math.max(6.5 / Wp, 0.055 * chord);
+  var tolRms = Math.max(3.0 / Wp, 0.032 * chord);
+  var tolEnd = Math.max(10 / Wp, 0.072 * chord);
+  if (maxDev > tolMax) { _why = 'line-dev ' + (maxDev * Wp).toFixed(1) + 'px > ' + (tolMax * Wp).toFixed(1); return null; }
   if (rms > tolRms) { _why = 'line-rms ' + (rms * Wp).toFixed(1) + ' > ' + (tolRms * Wp).toFixed(1); return null; }
-  var A = [a[0], a[1]], B = [b[0], b[1]];
+  if (endDev > tolEnd) { _why = 'line-end ' + (endDev * Wp).toFixed(1) + ' > ' + (tolEnd * Wp).toFixed(1); return null; }
+  var A = [ln.px + ux * tmin, ln.py + uy * tmin];
+  var B = [ln.px + ux * tmax, ln.py + uy * tmax];
+  if (_dist(A, a) + _dist(B, b) > _dist(B, a) + _dist(A, b)) { var sw = A; A = B; B = sw; }
   var deg = Math.atan2(B[1] - A[1], B[0] - A[0]) * 180 / Math.PI;
   var norm = ((deg % 180) + 180) % 180;
   if (norm < 3.5 || norm > 176.5) {
@@ -791,11 +806,11 @@ function classifyEllipse(Q) {
   _why = 'ell ' + (ef ? ('rms=' + ef.rms.toFixed(3) + ' max=' + ef.max.toFixed(2) + ' ratio=' + (ef.a / ef.b).toFixed(2)) : 'null');
   if (!ef) return null;
   var ratio = ef.a / ef.b;
-  if (ratio >= 0.26 && ef.rms < 0.13 && ef.max < 0.38) {
+  if (ratio >= 0.26 && ef.rms < 0.132 && ef.max < 0.30) {
     // 手绘圆往往略扁（长短轴差 10%~30%），按圆处理更符合“画圆”的意图；明显细长才保留椭圆
     if (ratio <= 1.32) {
       var cf = fitCircle(Q);
-      if (cf && cf.rms < 0.125 && cf.max < 0.38) return { k: 'circle', cx: cf.cx, cy: cf.cy, r: cf.r, ang: 0 };
+      if (cf && cf.rms < 0.132 && cf.max < 0.30) return { k: 'circle', cx: cf.cx, cy: cf.cy, r: cf.r, ang: 0 };
     }
     return { k: 'ellipse', cx: ef.cx, cy: ef.cy, a: ef.a, b: ef.b, ang: ef.ang };
   }
@@ -815,6 +830,83 @@ function classifyOpenEllipse(Q, D, Wp) {
   if (cover < 5.15) { _why += ' cover=' + Math.round(cover * 57.3); return null; }
   return res;
 }
+function convexHull(Q) {
+  var P = Q.slice().sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; });
+  function cross(o, a, b) { return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]); }
+  var lo = [], up = [], i;
+  for (i = 0; i < P.length; i++) {
+    while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], P[i]) <= 0) lo.pop();
+    lo.push(P[i]);
+  }
+  for (i = P.length - 1; i >= 0; i--) {
+    while (up.length >= 2 && cross(up[up.length - 2], up[up.length - 1], P[i]) <= 0) up.pop();
+    up.push(P[i]);
+  }
+  lo.pop(); up.pop();
+  return lo.concat(up);
+}
+
+function minAreaRect(Q) {
+  var H = convexHull(Q);
+  if (H.length < 3) return null;
+  var best = null;
+  for (var i = 0; i < H.length; i++) {
+    var a = H[i], b = H[(i + 1) % H.length];
+    var dx = b[0] - a[0], dy = b[1] - a[1], L = Math.sqrt(dx * dx + dy * dy);
+    if (L < 1e-12) continue;
+    var ux = dx / L, uy = dy / L, vx = -uy, vy = ux;
+    var minU = 1e9, maxU = -1e9, minV = 1e9, maxV = -1e9;
+    for (var j = 0; j < Q.length; j++) {
+      var u = Q[j][0] * ux + Q[j][1] * uy, v = Q[j][0] * vx + Q[j][1] * vy;
+      if (u < minU) minU = u; if (u > maxU) maxU = u;
+      if (v < minV) minV = v; if (v > maxV) maxV = v;
+    }
+    var w = maxU - minU, h = maxV - minV, area = w * h;
+    if (!best || area < best.area) {
+      var cu = (minU + maxU) / 2, cv = (minV + maxV) / 2;
+      best = { cx: cu * ux + cv * vx, cy: cu * uy + cv * vy, w: w, h: h, ang: Math.atan2(uy, ux), area: area };
+    }
+  }
+  return best;
+}
+
+function rectResidual(Q, box) {
+  var ca = Math.cos(box.ang), sa = Math.sin(box.ang), ux = ca, uy = sa, vx = -sa, vy = ca;
+  var sum = 0, mx = 0, i;
+  for (i = 0; i < Q.length; i++) {
+    var dx = Q[i][0] - box.cx, dy = Q[i][1] - box.cy;
+    var u = Math.abs(dx * ux + dy * uy), v = Math.abs(dx * vx + dy * vy);
+    var du = u - box.w / 2, dv = v - box.h / 2;
+    var dist;
+    if (du > 0 && dv > 0) dist = Math.sqrt(du * du + dv * dv);
+    else if (du > 0) dist = du;
+    else if (dv > 0) dist = dv;
+    else dist = Math.min(-du, -dv);
+    sum += dist * dist;
+    if (dist > mx) mx = dist;
+  }
+  return { rms: Math.sqrt(sum / Q.length), max: mx };
+}
+
+// 闭合轮廓贴合旋转矩形 → 优先判矩形（圆角、手抖、轻微过冲都保留为矩形，不再落入椭圆）
+function classifyRectClosed(Q, D, Wp) {
+  var box = minAreaRect(Q);
+  if (!box || box.w < Math.max(0.012, 0.025 * D) || box.h < Math.max(0.012, 0.025 * D)) return null;
+  var rr = rectResidual(Q, box);
+  var rRms = rr.rms / D, rMax = rr.max / D;
+  _why = 'rectfit rms=' + rRms.toFixed(3) + ' max=' + rMax.toFixed(3) + ' w=' + Math.round(box.w * Wp) + ' h=' + Math.round(box.h * Wp);
+  if (rRms <= 0.034 && rMax <= 0.082) {
+    var ang = box.ang, w = box.w, h = box.h;
+    while (ang > Math.PI / 2) ang -= Math.PI;
+    while (ang < -Math.PI / 2) ang += Math.PI;
+    if (ang > Math.PI / 4) { ang -= Math.PI / 2; var tmp = w; w = h; h = tmp; }
+    if (ang < -Math.PI / 4) { ang += Math.PI / 2; var tmp2 = w; w = h; h = tmp2; }
+    if (Math.abs(ang) < 8 * Math.PI / 180) ang = 0;
+    return { k: 'rect', cx: box.cx, cy: box.cy, w: w, h: h, ang: ang };
+  }
+  return null;
+}
+
 function recognizeClosed(P, D, Wp) {
   var Q = resampleClosed(P, M_CLOSED);
   if (!Q) return null;
@@ -868,7 +960,12 @@ function recognizeClosed(P, D, Wp) {
   var NC = picked.length;
   if (NC > 8) { while (picked.length > 8) picked.pop(); NC = picked.length; }
 
-  // ② 没有角点（或只有 1~2 个很弱的峰）→ 圆 / 椭圆
+  // ② 先直接检验最小外接旋转矩形：圆角/手抖矩形容易角点弱、多边形拟合失败，
+  //    此前会直接落入椭圆容错被判成圆/椭圆；这里先判矩形，且阈值严格于圆的矩形残差
+  var rectFit = classifyRectClosed(Q, D, Wp);
+  if (rectFit) return rectFit;
+
+  // ③ 没有角点（或只有 1~2 个很弱的峰）→ 圆 / 椭圆
   if (NC < 3) {
     var el = classifyEllipse(Q);
     if (el) return el;
@@ -1043,7 +1140,7 @@ function fitParallelogram(V) {
 
   var shapeOn = true;
   var SHAPE_DWELL_MS = 1500;      // 落笔（笔不松开也算）原地停留多久自动矫正
-  var SHAPE_MIN_PX = 36;          // 太短的笔画不矫正（避免把汉字短笔画拉直）
+  var SHAPE_MIN_PX = 28;          // 太短的笔画不矫正（避免把汉字短笔画拉直）
   var SHAPE_MOVE_PX = 5;          // 离上次停留位置超过这个距离视为还在写，重新计时
   var shapeTimer = 0, shapePending = null;
 
@@ -1657,64 +1754,70 @@ function fitParallelogram(V) {
     }
 
     /* ---- 形状选中后的手柄拖动（笔、手指、鼠标都能拖；不动 S.cur，不触发写字） ---- */
-    function onDragMove(e) {
-      var d = S.drag;
-      if (!d || e.pointerId !== d.id) return;
-      if (e.cancelable) e.preventDefault();
-      var s = S.sel, W = S.W;
-      if (!s || !W) return;
-      var r = S.rect || canvas.getBoundingClientRect();
-      var px = e.clientX - r.left, py = e.clientY - r.top;
-      if (Math.abs(px - d.px0) > 1.5 || Math.abs(py - d.py0) > 1.5) d.moved = true;
-      var x = px / W, y = py / W, h = d.h;
-      if (s.k === 'line') {
-        var ox = d.other[0], oy = d.other[1], tx = x, ty = y;
-        var dx = tx - ox, dy = ty - oy, len = Math.sqrt(dx * dx + dy * dy);
-        if (len > 1e-6) {
-          var deg = Math.atan2(dy, dx) * 180 / Math.PI;
-          var norm = ((deg % 180) + 180) % 180;
-          if (norm < 4 || norm > 176) ty = oy;            // 近水平轻吸附
-          else if (Math.abs(norm - 90) < 4) tx = ox;     // 近竖直轻吸附
-        }
-        var np = [tx, ty];
-        if (h.k === 'la') s.a = np; else s.b = np;
-      } else if (s.k === 'circle') {
-        if (h.k === 'mc') {
-          s.cx = d.cx0 + (x - d.x0);
-          s.cy = d.cy0 + (y - d.y0);
-        } else {
-          var fx = d.anchor[0], fy = d.anchor[1];
-          var ddx = x - fx, ddy = y - fy;
-          var dist = Math.sqrt(ddx * ddx + ddy * ddy);
-          s.cx = (fx + x) / 2; s.cy = (fy + y) / 2;
-          if (dist > 1e-6) { s.r = Math.max(0.006, dist / 2); s.ang = Math.atan2(ddy, ddx); }
-        }
-      } else if (s.k === 'ellipse') {
-        var ang = d.ang0, ux = Math.cos(ang), uy = Math.sin(ang);
-        if (h.k === 'mc') {
-          s.cx = d.cx0 + (x - d.x0);
-          s.cy = d.cy0 + (y - d.y0);
-        } else if (h.k === 'ea') {
-          s.a = Math.max(0.008, Math.abs((x - s.cx) * ux + (y - s.cy) * uy));
-        } else if (h.k === 'eb') {
-          s.b = Math.max(0.008, Math.abs((x - s.cx) * (-uy) + (y - s.cy) * ux));
-        }
-      } else if (s.k === 'rect') {
-        var ra = s.ang || 0, rux = Math.cos(ra), ruy = Math.sin(ra), rvx = -ruy, rvy = rux;
-        var du = (x - d.ax) * rux + (y - d.ay) * ruy;
-        var dv = (x - d.ax) * rvx + (y - d.ay) * rvy;
-        var w2 = Math.max(0.012, du * d.sgx);
-        var h2 = Math.max(0.012, dv * d.sgy);
-        s.w = w2; s.h = h2;
-        s.cx = d.ax + rux * (w2 / 2) * d.sgx + rvx * (h2 / 2) * d.sgy;
-        s.cy = d.ay + ruy * (w2 / 2) * d.sgx + rvy * (h2 / 2) * d.sgy;
-      } else if (s.k === 'poly' && s.pts && s.pts[h.i]) {
-        s.pts[h.i] = [x, y];
-      }
-      if (!S.dragRaf) S.dragRaf = requestAnimationFrame(function () { S.dragRaf = 0; repaintSel(); });
+    function dragHandleTo(pid, cx, cy) {
+  var d = S.drag;
+  if (!d || pid !== d.id) return;
+  var s = S.sel, W = S.W;
+  if (!s || !W) return;
+  var r = S.rect || canvas.getBoundingClientRect();
+  var px = cx - r.left, py = cy - r.top;
+  if (Math.abs(px - d.px0) > 1.5 || Math.abs(py - d.py0) > 1.5) d.moved = true;
+  var x = px / W, y = py / W, h = d.h;
+  if (s.k === 'line') {
+    var ox = d.other[0], oy = d.other[1], tx = x, ty = y;
+    var dx = tx - ox, dy = ty - oy, len = Math.sqrt(dx * dx + dy * dy);
+    if (len > 1e-6) {
+      var deg = Math.atan2(dy, dx) * 180 / Math.PI;
+      var norm = ((deg % 180) + 180) % 180;
+      if (norm < 4 || norm > 176) ty = oy;            // 近水平轻吸附
+      else if (Math.abs(norm - 90) < 4) tx = ox;     // 近竖直轻吸附
     }
+    var np = [tx, ty];
+    if (h.k === 'la') s.a = np; else s.b = np;
+  } else if (s.k === 'circle') {
+    if (h.k === 'mc') {
+      s.cx = d.cx0 + (x - d.x0);
+      s.cy = d.cy0 + (y - d.y0);
+    } else {
+      var fx = d.anchor[0], fy = d.anchor[1];
+      var ddx = x - fx, ddy = y - fy;
+      var dist = Math.sqrt(ddx * ddx + ddy * ddy);
+      s.cx = (fx + x) / 2; s.cy = (fy + y) / 2;
+      if (dist > 1e-6) { s.r = Math.max(0.006, dist / 2); s.ang = Math.atan2(ddy, ddx); }
+    }
+  } else if (s.k === 'ellipse') {
+    var ang = d.ang0, ux = Math.cos(ang), uy = Math.sin(ang);
+    if (h.k === 'mc') {
+      s.cx = d.cx0 + (x - d.x0);
+      s.cy = d.cy0 + (y - d.y0);
+    } else if (h.k === 'ea') {
+      s.a = Math.max(0.008, Math.abs((x - s.cx) * ux + (y - s.cy) * uy));
+    } else if (h.k === 'eb') {
+      s.b = Math.max(0.008, Math.abs((x - s.cx) * (-uy) + (y - s.cy) * ux));
+    }
+  } else if (s.k === 'rect') {
+    var ra = s.ang || 0, rux = Math.cos(ra), ruy = Math.sin(ra), rvx = -ruy, rvy = rux;
+    var du = (x - d.ax) * rux + (y - d.ay) * ruy;
+    var dv = (x - d.ax) * rvx + (y - d.ay) * rvy;
+    var w2 = Math.max(0.012, du * d.sgx);
+    var h2 = Math.max(0.012, dv * d.sgy);
+    s.w = w2; s.h = h2;
+    s.cx = d.ax + rux * (w2 / 2) * d.sgx + rvx * (h2 / 2) * d.sgy;
+    s.cy = d.ay + ruy * (w2 / 2) * d.sgx + rvy * (h2 / 2) * d.sgy;
+  } else if (s.k === 'poly' && s.pts && s.pts[h.i]) {
+    s.pts[h.i] = [x, y];
+  }
+  if (!S.dragRaf) S.dragRaf = requestAnimationFrame(function () { S.dragRaf = 0; repaintSel(); });
+}
 
-    function removeDragListeners() {
+function onDragMove(e) {
+  var d = S.drag;
+  if (!d || e.pointerId !== d.id) return;
+  if (e.cancelable) e.preventDefault();
+  dragHandleTo(e.pointerId, e.clientX, e.clientY);
+}
+
+function removeDragListeners() {
       window.removeEventListener('pointermove', onDragMove);
       window.removeEventListener('pointerup', onDragEnd);
       window.removeEventListener('pointercancel', onDragEnd);
@@ -1742,9 +1845,9 @@ function fitParallelogram(V) {
       var r = canvas.getBoundingClientRect();
       S.rect = r;
       var px = e.clientX - r.left, py = e.clientY - r.top;
-      var tgt = e.target;
+      var tgt = e.target || host;
       var d = {
-        id: e.pointerId, h: h, px0: px, py0: py, x0: px / S.W, y0: py / S.W, moved: false,
+        id: e.pointerId, h: h, px0: px, py0: py, x0: px / S.W, y0: py / S.W, moved: false, touchId: null,
         preventClick: !!(tgt && tgt.closest && tgt.closest('button,input,label,.fw-head,.fw-resize,.d-row'))
       };
       if (s.k === 'line') {
@@ -1773,6 +1876,7 @@ function fitParallelogram(V) {
     //      手指/鼠标事件原样落到下面的按钮、滑杆、拖窗上 —— 不用切换「标注」模式，笔写、手点各走各的
     var host = opts.host || canvas;
     host.addEventListener('pointerdown', function (e) {
+      if (S.drag) { e.preventDefault(); if (opts.host) e.stopPropagation(); return; }
       // 0) 选中的形状手柄优先：笔、手指都能拖端点（在「只接笔 / 手指放行」过滤之前）
       if (S.sel && S.W && !S.cur) {
         var r0 = canvas.getBoundingClientRect();
@@ -1874,26 +1978,56 @@ function fitParallelogram(V) {
         if (!hasStylus) return;
       }
       if (e.cancelable) e.preventDefault();            // 关键：阻止 Scribble / 手势管线吞事件
-      if (opts.demoHit && e.changedTouches && e.changedTouches.length) {
-        var t0 = e.changedTouches[0];
+      if (!e.changedTouches || !e.changedTouches.length) return;
+      var st = null;
+      for (var si = 0; si < e.changedTouches.length; si++) {
+        if (stylusTouch(e.changedTouches[si])) { st = e.changedTouches[si]; break; }
+      }
+      // 已经在拖手柄（可能由 pointerdown 启动）：把触控 id 绑上，交给 touchmove 驱动；绝不起新笔
+      if (S.drag) {
+        var dt = st || e.changedTouches[0];
+        if (dt && S.drag.touchId == null) S.drag.touchId = dt.identifier;
+        return;
+      }
+      // 1) 选中形状的端点手柄优先：iPad 上 Apple Pencil 的 touchstart 常常先于 pointerdown 到达，
+      //    若按普通笔画起笔就会把「拖手柄」吞掉；这里先命中手柄并用 touch id 启动拖动
+      if (st && S.sel && S.W && !S.cur) {
+        var hr = canvas.getBoundingClientRect();
+        if (hr.width) {
+          S.rect = hr;
+          var hh = hitShapeHandle(S.sel, st.clientX - hr.left, st.clientY - hr.top, S.W, false);
+          if (hh) {
+            startHandleDrag(hh, { clientX: st.clientX, clientY: st.clientY, pointerId: 't:' + st.identifier, target: host });
+            if (S.drag) S.drag.touchId = st.identifier;
+            return;
+          }
+        }
+      }
+      // 2) 点到纸面上的「演示」按钮 → 直接打开浮窗
+      if (opts.demoHit) {
+        var t0 = st || e.changedTouches[0];
         var idx = hitDemoBtn(t0.clientX, t0.clientY);
         if (idx >= 0) { openDemo(idx); return; }
       }
       if (S.pid !== null || S.cur) return;            // pointer 路径已经接手这一笔
-      if (!e.changedTouches) return;
-      for (var i = 0; i < e.changedTouches.length; i++) {
-        var st = stylusTouch(e.changedTouches[i]);
-        if (!st) continue;
-        if (beginStroke(st.clientX, st.clientY, touchPressure(st), 't:' + st.identifier)) {
-          S.touchId = st.identifier;
-          inpStat.tfb++;
-        }
-        break;
+      if (!st) return;
+      if (beginStroke(st.clientX, st.clientY, touchPressure(st), 't:' + st.identifier)) {
+        S.touchId = st.identifier;
+        inpStat.tfb++;
       }
     }
     host.addEventListener('touchstart', onTouchStart, { passive: false, capture: opts.capture ? true : false });
 
     function onTouchMove(e) {
+      var d = S.drag;
+      if (d && d.touchId != null) {
+        var td = findTouch(e.touches, d.touchId) || findTouch(e.changedTouches, d.touchId);
+        if (td) {
+          if (e.cancelable) e.preventDefault();
+          dragHandleTo(d.id, td.clientX, td.clientY);
+          return;
+        }
+      }
       if (opts.penOnly && S.touchId === null) return;  // 浮窗：手指的移动放行（点击/滑杆手感不受影响）
       if (e.cancelable) e.preventDefault();            // 同样为 Scribble 规避所必需
       if (S.touchId === null || !S.cur) return;
@@ -1905,6 +2039,13 @@ function fitParallelogram(V) {
     host.addEventListener('touchmove', onTouchMove, { passive: false, capture: opts.capture ? true : false });
 
     function onTouchEnd(e) {
+      var d = S.drag;
+      if (d && d.touchId != null && findTouch(e.changedTouches, d.touchId)) {
+        if (e.cancelable) e.preventDefault();
+        S.touchId = null;
+        stopDrag(true);
+        return;
+      }
       if (S.touchId === null) return;
       if (e.cancelable) e.preventDefault();
       if (findTouch(e.changedTouches, S.touchId)) {
