@@ -162,6 +162,17 @@
   }
   .hint.fade{opacity:0; transform:translateX(-50%) translateY(6px)}
 
+  /* ============ 形状矫正提示 ============ */
+  .toast{
+    position:fixed; left:50%; bottom:calc(max(14px, env(safe-area-inset-bottom)) + 68px);
+    transform:translateX(-50%) translateY(6px); z-index:60;
+    padding:8px 15px; border-radius:999px; white-space:nowrap; max-width:calc(100vw - 24px); overflow:hidden; text-overflow:ellipsis;
+    background:rgba(63,107,98,.94); color:#fff; font-size:12.5px; font-weight:600; letter-spacing:.02em;
+    box-shadow:0 8px 24px rgba(55,65,62,.22);
+    opacity:0; pointer-events:none; transition:opacity .18s ease, transform .18s ease;
+  }
+  .toast.show{opacity:1; transform:translateX(-50%) translateY(0)}
+
   /* ============ 演示悬浮窗（非模态 · 可拖动 · 可缩放 · 可标注） ============ */
   /* 玻璃质感：窗壳/标题/读数/滑杆/按钮都是半透明磨砂玻璃，只有中间的演示画布（主要图像）保持不透明 */
   .fw{
@@ -374,6 +385,9 @@
   <button class="tbtn" data-tool="er" aria-label="橡皮">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.6 14.4l7.9-7.9a1.9 1.9 0 0 1 2.7 0l2.9 2.9a1.9 1.9 0 0 1 0 2.7L12 18.2H8.3l-3.7-3.8z"/><path d="M9.3 9.6l5.1 5.1"/></svg>
   </button>
+  <button class="tbtn is-on" id="shapeBtn" aria-label="形状矫正" title="形状矫正：写完停顿自动拟合直线/圆/矩形/三角形">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.8 19.2L9 8.6l5.2 10.6z"/><circle cx="17.6" cy="7.2" r="3.1"/></svg>
+  </button>
   <span class="tsep"></span>
   <button class="tbtn" id="undoBtn" aria-label="撤销">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H10"/></svg>
@@ -410,7 +424,8 @@
   <div class="pp-diag pp-sub" id="ppInput">输入通道：笔指针 0 笔 · 触控兜底 0 笔</div>
 </div>
 
-<div class="hint" id="hint">Apple Pencil 直接在讲义和浮窗上书写 · 点题旁淡色 ▶ 弹出演示浮窗</div>
+<div class="hint" id="hint">Apple Pencil 直接书写 · 写完停顿自动矫正形状，拖端点微调 · 点 ▶ 打开演示</div>
+<div class="toast" id="toast" role="status"></div>
 
 <!-- ============ 演示悬浮窗 ============ -->
 <div class="fw" id="fw" hidden>
@@ -477,6 +492,7 @@
   };
 
   function layout() {
+    cancelPendingShape();
     var topH = 54, bottomH = 76;
     var availW = window.innerWidth - 24;
     var availH = window.innerHeight - topH - bottomH - 12;
@@ -498,6 +514,8 @@
 
   function showPage(i) {
     i = Math.max(0, Math.min(papers.length - 1, i));
+    cancelPendingShape();
+    pageSurf.forEach(function (s) { if (s && s.sel) s.clearSel(); });
     ink.page = i;
     papers.forEach(function (p, k) { p.classList.toggle('active', k === i); });
     $('pageNo').textContent = (i + 1) + ' / ' + papers.length;
@@ -505,6 +523,711 @@
     $('nextBtn').disabled = i === papers.length - 1;
     if (pageSurf[i]) pageSurf[i].redraw();
     updateUndoBtn();
+  }
+
+
+  /* ================= 形状矫正（V9）：停顿后把手绘一笔拟合成规整形状 ================= */
+  // 识别算法（纯几何，不改动正常连写：只在落笔后停顿达到阈值且高置信时才触发一次）
+var _why = '';
+
+function _dist(a, b) { var dx = a[0] - b[0], dy = a[1] - b[1]; return Math.sqrt(dx * dx + dy * dy); }
+function _clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+var M_CLOSED = 180, K_TURN = 6, SMOOTH_PASSES = 3;
+
+function recognizeShape(pts, Wp) {
+  _why = '';
+  if (!pts || pts.length < 2) return null;
+  var P = [pts[0]], i;
+  for (i = 1; i < pts.length; i++) {
+    if (_dist(pts[i], P[P.length - 1]) > 0.0006) P.push(pts[i]);
+  }
+  var n = P.length;
+  if (n < 2) return null;
+  var L = 0;
+  for (i = 1; i < n; i++) L += _dist(P[i - 1], P[i]);
+  var Lmin = Math.max(0.032, 24 / Wp);
+  if (L < Lmin) { _why = 'short'; return null; }
+
+  var minx = P[0][0], maxx = P[0][0], miny = P[0][1], maxy = P[0][1];
+  for (i = 1; i < n; i++) {
+    if (P[i][0] < minx) minx = P[i][0];
+    if (P[i][0] > maxx) maxx = P[i][0];
+    if (P[i][1] < miny) miny = P[i][1];
+    if (P[i][1] > maxy) maxy = P[i][1];
+  }
+  var bw = maxx - minx, bh = maxy - miny;
+  var D = Math.sqrt(bw * bw + bh * bh);
+  if (D < Math.max(0.035, 22 / Wp)) { _why = 'small'; return null; }
+
+  var gap = _dist(P[0], P[n - 1]);
+  var closed = gap <= Math.max(0.03, 0.17 * D) && gap <= 0.17 * L;
+  if (closed) {
+    P = trimOverlapClosed(P);
+    return recognizeClosed(P, D, Wp);
+  }
+  var S = smoothOpen(P, 2);
+  var Ls = 0;
+  for (i = 1; i < S.length; i++) Ls += _dist(S[i - 1], S[i]);
+  if (Ls < Lmin) return null;
+  return recognizeOpen(S, Ls, D, Wp);
+}
+
+// 闭合笔画画过头了（终点越过起点又走一段）：截到离起点最近的那次经过
+function trimOverlapClosed(P) {
+  var n = P.length;
+  if (n < 14) return P;
+  var best = -1, bd = 1e9, endD = _dist(P[n - 1], P[0]), i;
+  // 只看后半段（避免把起笔处刚离开起点的采样点当成“再次经过起点”）
+  var i0 = Math.max(8, Math.floor(n * 0.45));
+  for (i = i0; i < n - 2; i++) {
+    var d = _dist(P[i], P[0]);
+    if (d < bd) { bd = d; best = i; }
+  }
+  if (best > 0 && bd < endD * 0.62) {
+    return P.slice(0, best + 1);
+  }
+  return P;
+}
+
+function smoothOpen(P, passes) {
+  var Q = P.map(function (p) { return [p[0], p[1]]; });
+  for (var pass = 0; pass < passes; pass++) {
+    var R = Q.map(function (p) { return [p[0], p[1]]; });
+    for (var i = 1; i < Q.length - 1; i++) {
+      R[i][0] = Q[i - 1][0] * 0.25 + Q[i][0] * 0.5 + Q[i + 1][0] * 0.25;
+      R[i][1] = Q[i - 1][1] * 0.25 + Q[i][1] * 0.5 + Q[i + 1][1] * 0.25;
+    }
+    Q = R;
+  }
+  return Q;
+}
+
+/* ---------------- 开放笔画 → 直线 ---------------- */
+function recognizeOpen(P, L, D, Wp) {
+  var n = P.length;
+  var a = P[0], b = P[n - 1];
+  var chord = _dist(a, b);
+  if (chord < Math.max(0.032, 24 / Wp)) { _why = 'line-short'; return null; }
+  if (L / chord > 1.085) { _why = 'line-curvy L/c=' + (L / chord).toFixed(3); return null; }
+  var ux = (b[0] - a[0]) / chord, uy = (b[1] - a[1]) / chord;
+  var maxDev = 0, sum2 = 0;
+  for (var i = 1; i < n - 1; i++) {
+    var dx = P[i][0] - a[0], dy = P[i][1] - a[1];
+    var perp = Math.abs(dx * uy - dy * ux);
+    if (perp > maxDev) maxDev = perp;
+    sum2 += perp * perp;
+  }
+  var rms = Math.sqrt(sum2 / Math.max(1, n - 2));
+  var tol = Math.max(3 / Wp, 0.045 * chord);
+  if (maxDev > tol) { _why = 'line-dev ' + (maxDev * Wp).toFixed(1) + 'px > ' + (tol * Wp).toFixed(1); return null; }
+  if (rms > tol * 0.55) { _why = 'line-rms ' + (rms * Wp).toFixed(1); return null; }
+  var A = [a[0], a[1]], B = [b[0], b[1]];
+  var deg = Math.atan2(B[1] - A[1], B[0] - A[0]) * 180 / Math.PI;
+  var norm = ((deg % 180) + 180) % 180;
+  if (norm < 3.5 || norm > 176.5) {
+    var ym = (A[1] + B[1]) / 2; A[1] = ym; B[1] = ym;
+  } else if (Math.abs(norm - 90) < 3.5) {
+    var xm = (A[0] + B[0]) / 2; A[0] = xm; B[0] = xm;
+  }
+  return { k: 'line', a: A, b: B };
+}
+
+/* ---------------- 闭合笔画 ---------------- */
+function resampleClosed(P, M) {
+  var n = P.length, i;
+  var seg = new Array(n), total = 0;
+  for (i = 0; i < n; i++) { seg[i] = _dist(P[i], P[(i + 1) % n]); total += seg[i]; }
+  if (total <= 1e-9) return null;
+  var out = [], step = total / M, s = 0, acc = 0;
+  for (var k = 0; k < M; k++) {
+    var target = k * step;
+    while (s < n - 1 && acc + seg[s] < target) { acc += seg[s]; s++; }
+    var a = P[s], b = P[(s + 1) % n];
+    var t = seg[s] > 1e-12 ? (target - acc) / seg[s] : 0;
+    t = _clamp(t, 0, 1);
+    out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+  }
+  return out;
+}
+
+function smoothClosed(Q, passes) {
+  var M = Q.length;
+  for (var p = 0; p < passes; p++) {
+    var R = new Array(M);
+    for (var i = 0; i < M; i++) {
+      var a = Q[(i - 1 + M) % M], b = Q[i], c = Q[(i + 1) % M];
+      R[i] = [a[0] * 0.22 + b[0] * 0.56 + c[0] * 0.22, a[1] * 0.22 + b[1] * 0.56 + c[1] * 0.22];
+    }
+    Q = R;
+  }
+  return Q;
+}
+
+function shoelace(Q) {
+  var M = Q.length, s = 0;
+  for (var i = 0; i < M; i++) {
+    var a = Q[i], b = Q[(i + 1) % M];
+    s += a[0] * b[1] - b[0] * a[1];
+  }
+  return s / 2;
+}
+
+function turnSeries(Q, k) {
+  var M = Q.length, out = new Array(M);
+  for (var i = 0; i < M; i++) {
+    var A = Q[(i - k + M) % M], B = Q[i], C = Q[(i + k) % M];
+    var v1x = B[0] - A[0], v1y = B[1] - A[1];
+    var v2x = C[0] - B[0], v2y = C[1] - B[1];
+    out[i] = Math.atan2(v1x * v2y - v1y * v2x, v1x * v2x + v1y * v2y);
+  }
+  return out;
+}
+
+// 椭圆（含圆）拟合：中心/方向由 PCA 给出，a,b 由最小二乘求解；返回残差
+function fitEllipse(Q) {
+  var M = Q.length, i, cx = 0, cy = 0;
+  for (i = 0; i < M; i++) { cx += Q[i][0]; cy += Q[i][1]; }
+  cx /= M; cy /= M;
+  var cxx = 0, cxy = 0, cyy = 0;
+  for (i = 0; i < M; i++) {
+    var dx = Q[i][0] - cx, dy = Q[i][1] - cy;
+    cxx += dx * dx; cxy += dx * dy; cyy += dy * dy;
+  }
+  cxx /= M; cxy /= M; cyy /= M;
+  var ang = 0.5 * Math.atan2(2 * cxy, cxx - cyy);
+  var ca = Math.cos(ang), sa = Math.sin(ang);
+  var ux = [ca, sa], vx = [-sa, ca];
+  var sxx = 0, sxy = 0, syy = 0, sx2 = 0, sy2 = 0;
+  var X = new Array(M), Y = new Array(M);
+  for (i = 0; i < M; i++) {
+    var ex = Q[i][0] - cx, ey = Q[i][1] - cy;
+    var X2 = ex * ux[0] + ey * ux[1];
+    var Y2 = ex * vx[0] + ey * vx[1];
+    X[i] = X2; Y[i] = Y2;
+    var x2 = X2 * X2, y2 = Y2 * Y2;
+    sxx += x2 * x2; sxy += x2 * y2; syy += y2 * y2; sx2 += x2; sy2 += y2;
+  }
+  var det = sxx * syy - sxy * sxy;
+  var A, B;
+  if (Math.abs(det) > 1e-24) {
+    A = (sx2 * syy - sy2 * sxy) / det;
+    B = (sy2 * sxx - sx2 * sxy) / det;
+  }
+  if (!(A > 0) || !(B > 0) || !isFinite(A) || !isFinite(B)) {
+    var l1 = (cxx + cyy) / 2 + Math.sqrt(((cxx - cyy) / 2) * ((cxx - cyy) / 2) + cxy * cxy);
+    var l2 = (cxx + cyy) / 2 - Math.sqrt(((cxx - cyy) / 2) * ((cxx - cyy) / 2) + cxy * cxy);
+    if (!(l2 > 1e-12)) return null;
+    A = 1 / Math.max(1e-9, 2 * l1); B = 1 / Math.max(1e-9, 2 * l2);
+  }
+  var a = 1 / Math.sqrt(A), b = 1 / Math.sqrt(B);
+  if (!(a > 0) || !(b > 0) || !isFinite(a) || !isFinite(b)) return null;
+  if (b > a) {
+    var tmp = a; a = b; b = tmp; ang += Math.PI / 2;
+    ca = Math.cos(ang); sa = Math.sin(ang); ux = [ca, sa]; vx = [-sa, ca];
+  }
+  var sum = 0, mx = 0;
+  for (i = 0; i < M; i++) {
+    var ex2 = Q[i][0] - cx, ey2 = Q[i][1] - cy;
+    var xx = (ex2 * ux[0] + ey2 * ux[1]) / a;
+    var yy = (ex2 * vx[0] + ey2 * vx[1]) / b;
+    var q = Math.sqrt(xx * xx + yy * yy);
+    var e = q - 1;
+    sum += e * e;
+    if (Math.abs(e) > mx) mx = Math.abs(e);
+  }
+  return { cx: cx, cy: cy, a: a, b: b, ang: ang, rms: Math.sqrt(sum / M), max: mx };
+}
+
+function fitCircle(Q) {
+  var M = Q.length, i;
+  var Sx = 0, Sy = 0, Sxx = 0, Syy = 0, Sxy = 0, Sxz = 0, Syz = 0, Sz = 0;
+  for (i = 0; i < M; i++) {
+    var x = Q[i][0], y = Q[i][1], z = x * x + y * y;
+    Sx += x; Sy += y; Sxx += x * x; Syy += y * y; Sxy += x * y; Sxz += x * z; Syz += y * z; Sz += z;
+  }
+  var A = [[Sxx, Sxy, Sx, Sxz], [Sxy, Syy, Sy, Syz], [Sx, Sy, M, Sz]];
+  for (var c = 0; c < 3; c++) {
+    var piv = c;
+    for (var r = c + 1; r < 3; r++) if (Math.abs(A[r][c]) > Math.abs(A[piv][c])) piv = r;
+    if (Math.abs(A[piv][c]) < 1e-18) return null;
+    var t = A[c]; A[c] = A[piv]; A[piv] = t;
+    for (r = 0; r < 3; r++) {
+      if (r === c) continue;
+      var f = A[r][c] / A[c][c];
+      for (var k = c; k < 4; k++) A[r][k] -= f * A[c][k];
+    }
+  }
+  var cx = A[0][3] / A[0][0] / 2, cy = A[1][3] / A[1][1] / 2, kk = A[2][3] / A[2][2];
+  var rr = kk + cx * cx + cy * cy;
+  if (!(rr > 0)) return null;
+  var R = Math.sqrt(rr);
+  var sum = 0, mx = 0;
+  for (i = 0; i < M; i++) {
+    var d = _dist(Q[i], [cx, cy]);
+    var e = (d - R) / R;
+    sum += e * e;
+    if (Math.abs(e) > mx) mx = Math.abs(e);
+  }
+  return { cx: cx, cy: cy, r: R, rms: Math.sqrt(sum / M), max: mx };
+}
+
+function classifyEllipse(Q) {
+  var ef = fitEllipse(Q);
+  _why = 'ell ' + (ef ? ('rms=' + ef.rms.toFixed(3) + ' max=' + ef.max.toFixed(2) + ' ratio=' + (ef.a / ef.b).toFixed(2)) : 'null');
+  if (!ef) return null;
+  var ratio = ef.a / ef.b;
+  if (ratio >= 0.26 && ef.rms < 0.10 && ef.max < 0.30) {
+    if (ratio <= 1.18) {
+      var cf = fitCircle(Q) || { cx: ef.cx, cy: ef.cy, r: (ef.a + ef.b) / 2, rms: ef.rms, max: ef.max };
+      if (cf.rms < 0.095 && cf.max < 0.30) return { k: 'circle', cx: cf.cx, cy: cf.cy, r: cf.r, ang: 0 };
+    } else {
+      return { k: 'ellipse', cx: ef.cx, cy: ef.cy, a: ef.a, b: ef.b, ang: ef.ang };
+    }
+  }
+  return null;
+}
+function recognizeClosed(P, D, Wp) {
+  var Q = resampleClosed(P, M_CLOSED);
+  if (!Q) return null;
+  Q = smoothClosed(Q, SMOOTH_PASSES);
+  var area = shoelace(Q);
+  if (Math.abs(area) < 1e-5) { _why = 'area0'; return null; }
+  var sign = area > 0 ? 1 : -1;
+
+  // 方向一致性 + 总转角（凸、简单闭合 ≈ ±2π）
+  var turn = turnSeries(Q, K_TURN);
+  var pos = 0, neg = 0, i;
+  for (i = 0; i < M_CLOSED; i++) {
+    var st = turn[i] * sign;
+    if (st > 0) pos += st; else neg -= st;
+  }
+  var total = pos - neg;
+  var totalExpect = 2 * Math.PI * K_TURN;
+  if (total < totalExpect * 0.72 || total > totalExpect * 1.26) { _why = 'total ' + (total / totalExpect).toFixed(2); return null; }
+  if (neg > 0.75 * pos) { _why = 'concave ' + (neg / pos).toFixed(2); return null; }
+
+  // 平滑后的带符号转折角
+  var sm = new Array(M_CLOSED);
+  for (i = 0; i < M_CLOSED; i++) {
+    sm[i] = 0.25 * turn[(i - 1 + M_CLOSED) % M_CLOSED] * sign + 0.5 * turn[i] * sign + 0.25 * turn[(i + 1) % M_CLOSED] * sign;
+  }
+
+  // ① 角点候选（只对凸转角取峰）
+  var THR = 0.46, MINSEP = 14;
+  var cand = [];
+  for (i = 0; i < M_CLOSED; i++) {
+    if (sm[i] < THR) continue;
+    var isMax = true;
+    for (var j = -K_TURN; j <= K_TURN; j++) {
+      if (j === 0) continue;
+      var jj = (i + j + M_CLOSED) % M_CLOSED;
+      if (sm[jj] > sm[i] || (sm[jj] === sm[i] && jj < i)) { isMax = false; break; }
+    }
+    if (isMax) cand.push({ i: i, v: sm[i] });
+  }
+  cand.sort(function (a, b) { return b.v - a.v; });
+  var picked = [];
+  for (i = 0; i < cand.length; i++) {
+    var c = cand[i], ok = true;
+    for (var p = 0; p < picked.length; p++) {
+      var dd = Math.abs(c.i - picked[p].i);
+      dd = Math.min(dd, M_CLOSED - dd);
+      if (dd < MINSEP) { ok = false; break; }
+    }
+    if (ok) picked.push(c);
+  }
+  var NC = picked.length;
+  if (NC > 8) { while (picked.length > 8) picked.pop(); NC = picked.length; }
+
+  // ② 没有角点（或只有 1~2 个很弱的峰）→ 圆 / 椭圆
+  if (NC < 3) {
+    var el = classifyEllipse(Q);
+    if (el) return el;
+    if (NC > 0) _why += ' [nc=' + NC + ' ' + picked.map(function (c) { return c.i + ':' + Math.round(c.v * 57.3); }).join(',') + ']';
+    return null;
+  }
+
+  // ③ 多边形：按峰值强度从多到少尝试（若噪声在边上激起伪角点，逐步丢掉最弱的峰再拟合）
+  var MAXN = Math.min(NC, 8);
+  for (var keep = MAXN; keep >= 3; keep--) {
+    var subset = picked.slice(0, keep).sort(function (a, b) { return a.i - b.i; });
+    if (keep >= 5) {
+      // 5 条边以上（五/六/八边形）：角点应大致均匀分布；圆被噪声激起的伪角点间距忽大忽小，排除
+      var gmin = 1e9, gmax = 0;
+      for (var gi = 0; gi < keep; gi++) {
+        var gg = (subset[(gi + 1) % keep].i - subset[gi].i + M_CLOSED) % M_CLOSED;
+        if (gg < gmin) gmin = gg;
+        if (gg > gmax) gmax = gg;
+      }
+      if (gmax > 1.7 * gmin) continue;
+    }
+    var pg = polygonShape(Q, subset, sign, D, Wp);
+    if (pg) return pg;
+  }
+  // 多边形拟合不成立（常见于小圆被采样噪声激起几个伪角点）→ 回退椭圆/圆
+  var el2 = classifyEllipse(Q);
+  if (el2) return el2;
+  return null;
+}
+
+function polygonShape(Q, picked, sign, D, Wp) {
+  var i;
+  var N = picked.length;
+  var lines = [];
+  for (var e = 0; e < N; e++) {
+    var c0 = picked[e].i, c1 = picked[(e + 1) % N].i;
+    var span = (c1 - c0 + M_CLOSED) % M_CLOSED;
+    if (span < 8) { _why = 'span ' + span; return null; }
+    var skip = Math.round(span * 0.16);
+    skip = _clamp(skip, 2, Math.floor((span - 4) / 2));
+    if (span - 2 * skip < 4) skip = Math.max(0, Math.floor((span - 4) / 2));
+    var ptsEdge = [];
+    for (var k = 0; k <= span; k++) {
+      if (k < skip || k > span - skip) continue;
+      ptsEdge.push(Q[(c0 + k) % M_CLOSED]);
+    }
+    if (ptsEdge.length < 3) { _why = 'edgepts ' + e; return null; }
+    var ln = fitLine(ptsEdge);
+    if (!ln) { _why = 'nofit ' + e; return null; }
+    var chord = _dist(Q[c0], Q[c1]);
+    var tolRms = Math.max(1.6 / Wp, 0.035 * chord);
+    var tolMax = 0.055 * chord + 1.2 / Wp;
+    if (ln.rms > tolRms || ln.maxDev > tolMax) { _why = 'linefit e' + e + ' rms=' + (ln.rms * Wp).toFixed(1) + '/' + (tolRms * Wp).toFixed(1) + ' max=' + (ln.maxDev * Wp).toFixed(1) + '/' + (tolMax * Wp).toFixed(1) + ' span=' + span; return null; }
+    lines.push(ln);
+  }
+  var V = [];
+  for (i = 0; i < N; i++) {
+    var pt = intersectLines(lines[(i - 1 + N) % N], lines[i]);
+    if (!pt) { _why = 'intersect ' + i + ' picked=' + picked.map(function (c) { return c.i; }).join(','); return null; }
+    var vd = _dist(pt, Q[picked[i].i]);
+    if (vd > Math.max(0.006, 0.065 * D)) { _why = 'vdist ' + i + ' ' + (vd * Wp).toFixed(1); return null; }
+    V.push(pt);
+  }
+  var varea = 0;
+  for (i = 0; i < N; i++) { var va = V[i], vb = V[(i + 1) % N]; varea += va[0] * vb[1] - vb[0] * va[1]; }
+  if (varea * sign <= 0) { _why = 'varea'; return null; }
+  for (i = 0; i < N; i++) {
+    var A = V[(i - 1 + N) % N], B = V[i], C = V[(i + 1) % N];
+    var cr = (B[0] - A[0]) * (C[1] - B[1]) - (B[1] - A[1]) * (C[0] - B[0]);
+    if (cr * sign <= 0) { _why = 'vconvex ' + i; return null; }
+    if (_dist(A, B) < 0.012) { _why = 'shortedge ' + i; return null; }
+  }
+
+  if (N === 3) return { k: 'poly', pts: V, n: 3 };
+  if (N === 4) {
+    var rect = fitRectFromQuad(V);
+    if (rect) return rect;
+    var para = fitParallelogram(V);
+    if (para) return { k: 'poly', pts: para, n: 4 };
+    return { k: 'poly', pts: V, n: 4 };
+  }
+  return { k: 'poly', pts: V, n: N };
+}
+
+function fitLine(pts) {
+  var n = pts.length, mx = 0, my = 0, i;
+  for (i = 0; i < n; i++) { mx += pts[i][0]; my += pts[i][1]; }
+  mx /= n; my /= n;
+  var sxx = 0, sxy = 0, syy = 0;
+  for (i = 0; i < n; i++) {
+    var dx = pts[i][0] - mx, dy = pts[i][1] - my;
+    sxx += dx * dx; sxy += dx * dy; syy += dy * dy;
+  }
+  var ang = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+  var dx = Math.cos(ang), dy = Math.sin(ang);
+  var r2 = 0, mxDev = 0;
+  for (i = 0; i < n; i++) {
+    var px = pts[i][0] - mx, py = pts[i][1] - my;
+    var perp = px * dy - py * dx;
+    r2 += perp * perp;
+    if (Math.abs(perp) > mxDev) mxDev = Math.abs(perp);
+  }
+  if (Math.sqrt(sxx + syy) < 1e-9) return null;
+  return { px: mx, py: my, dx: dx, dy: dy, rms: Math.sqrt(r2 / n), maxDev: mxDev };
+}
+
+function intersectLines(L1, L2) {
+  var cross = L1.dx * L2.dy - L1.dy * L2.dx;
+  if (Math.abs(cross) < 0.10) return null;
+  var t = ((L2.px - L1.px) * L2.dy - (L2.py - L1.py) * L2.dx) / cross;
+  return [L1.px + L1.dx * t, L1.py + L1.dy * t];
+}
+
+function fitRectFromQuad(V) {
+  var i, e = [], lens = [];
+  for (i = 0; i < 4; i++) {
+    var a = V[i], b = V[(i + 1) % 4];
+    var dx = b[0] - a[0], dy = b[1] - a[1];
+    e.push([dx, dy]); lens.push(Math.sqrt(dx * dx + dy * dy));
+  }
+  for (i = 0; i < 4; i++) {
+    var e1 = e[i], e2 = e[(i + 3) % 4];
+    var c = (e1[0] * e2[0] + e1[1] * e2[1]) / (lens[i] * lens[(i + 3) % 4]);
+    if (Math.abs(c) > 0.20) { _why = 'rectangle ' + i + ' cos=' + c.toFixed(2); return null; }
+  }
+  if (Math.abs(lens[0] - lens[2]) > 0.14 * Math.max(lens[0], lens[2])) { _why = 'rectopp0'; return null; }
+  if (Math.abs(lens[1] - lens[3]) > 0.14 * Math.max(lens[1], lens[3])) { _why = 'rectopp1'; return null; }
+  var ss = 0, cc = 0;
+  for (i = 0; i < 4; i++) {
+    var th = Math.atan2(e[i][1], e[i][0]);
+    ss += Math.sin(4 * th); cc += Math.cos(4 * th);
+  }
+  var ang = 0.25 * Math.atan2(ss, cc);
+  ang = ((ang + Math.PI / 4) % (Math.PI / 2) + Math.PI / 2) % (Math.PI / 2) - Math.PI / 4;
+  if (Math.abs(ang) < 8 * Math.PI / 180) ang = 0;
+  var ux = [Math.cos(ang), Math.sin(ang)], vx = [-Math.sin(ang), Math.cos(ang)];
+  var minU = 1e9, maxU = -1e9, minV = 1e9, maxV = -1e9;
+  for (i = 0; i < 4; i++) {
+    var pu = V[i][0] * ux[0] + V[i][1] * ux[1];
+    var pv = V[i][0] * vx[0] + V[i][1] * vx[1];
+    if (pu < minU) minU = pu; if (pu > maxU) maxU = pu;
+    if (pv < minV) minV = pv; if (pv > maxV) maxV = pv;
+  }
+  var w = maxU - minU, h = maxV - minV;
+  if (w < 0.015 || h < 0.015) return null;
+  var cu = (minU + maxU) / 2, cv = (minV + maxV) / 2;
+  return { k: 'rect', cx: cu * ux[0] + cv * vx[0], cy: cu * ux[1] + cv * vx[1], w: w, h: h, ang: ang };
+}
+
+function fitParallelogram(V) {
+  var e0 = [V[1][0] - V[0][0], V[1][1] - V[0][1]];
+  var e1 = [V[2][0] - V[1][0], V[2][1] - V[1][1]];
+  var e2 = [V[3][0] - V[2][0], V[3][1] - V[2][1]];
+  var e3 = [V[0][0] - V[3][0], V[0][1] - V[3][1]];
+  var l0 = Math.hypot(e0[0], e0[1]), l2 = Math.hypot(e2[0], e2[1]);
+  var l1 = Math.hypot(e1[0], e1[1]), l3 = Math.hypot(e3[0], e3[1]);
+  var d02 = Math.hypot(e0[0] + e2[0], e0[1] + e2[1]);
+  var d13 = Math.hypot(e1[0] + e3[0], e1[1] + e3[1]);
+  if (d02 > 0.14 * Math.max(l0, l2) || d13 > 0.14 * Math.max(l1, l3)) return null;
+  var cx = 0, cy = 0, i;
+  for (i = 0; i < 4; i++) { cx += V[i][0]; cy += V[i][1]; }
+  cx /= 4; cy /= 4;
+  var a = [(V[1][0] - V[0][0]) / 2, (V[1][1] - V[0][1]) / 2];
+  var b = [(V[3][0] - V[0][0]) / 2, (V[3][1] - V[0][1]) / 2];
+  return [
+    [cx - a[0] - b[0], cy - a[1] - b[1]],
+    [cx + a[0] - b[0], cy + a[1] - b[1]],
+    [cx + a[0] + b[0], cy + a[1] + b[1]],
+    [cx - a[0] + b[0], cy - a[1] + b[1]]
+  ];
+}
+
+  var shapeOn = true;
+  var SHAPE_IDLE_MS = 650;        // 收笔后停顿多久自动矫正
+  var SHAPE_MIN_PX = 36;          // 太短的笔画不矫正（避免把汉字短笔画拉直）
+  var shapeTimer = 0, shapePending = null;
+
+  function cancelPendingShape() {
+    if (shapeTimer) { clearTimeout(shapeTimer); shapeTimer = 0; }
+    shapePending = null;
+  }
+
+  var toastT = 0;
+  function showToast(msg) {
+    var el = $('toast');
+    if (!el) return;
+    el.textContent = msg;
+    var hintEl = $('hint');
+    if (hintEl && hintEl.parentNode) hintEl.parentNode.removeChild(hintEl);  // 提示条和首次使用提示不同时叠在一起
+    el.classList.add('show');
+    if (toastT) clearTimeout(toastT);
+    toastT = setTimeout(function () { toastT = 0; el.classList.remove('show'); }, 1700);
+  }
+
+  function shapeName(s) {
+    if (s.k === 'line') return '直线';
+    if (s.k === 'circle') return '圆';
+    if (s.k === 'ellipse') return '椭圆';
+    if (s.k === 'rect') return '矩形';
+    if (s.k === 'poly') {
+      var n = s.pts ? s.pts.length : 3;
+      return n === 3 ? '三角形' : n === 4 ? '四边形' : n === 5 ? '五边形' : n === 6 ? '六边形' : (n + ' 边形');
+    }
+    return '形状';
+  }
+
+  // 把识别结果 + 原笔画转成可落盘、可渲染、可拖手柄的形状对象（坐标沿用归一化：x,y 都除以画布宽 W）
+  function makeShapeFromStroke(res, stroke) {
+    var pts = stroke.pts || [], i, ws = 0, wn = 0;
+    for (i = 0; i < pts.length; i++) {
+      if (pts[i].length > 3 && pts[i][3] > 0) { ws += pts[i][3]; wn++; }
+    }
+    var lw = wn ? ws / wn : (penBaseWidth() * 0.95);
+    lw = clampNum(lw, penBaseWidth() * 0.65, penBaseWidth() * 1.45);
+    var out = { t: 'shape', k: res.k, c: stroke.c || ink.color, lw: lw };
+    if (res.k === 'line') {
+      out.a = [res.a[0], res.a[1]]; out.b = [res.b[0], res.b[1]];
+    } else if (res.k === 'circle') {
+      out.cx = res.cx; out.cy = res.cy; out.r = res.r;
+      var dx = pts[0][0] - res.cx, dy = pts[0][1] - res.cy;
+      out.ang = (Math.abs(dx) + Math.abs(dy) > 1e-9) ? Math.atan2(dy, dx) : 0;  // 直径手柄顺着起笔方向
+    } else if (res.k === 'ellipse') {
+      out.cx = res.cx; out.cy = res.cy; out.a = res.a; out.b = res.b; out.ang = res.ang;
+    } else if (res.k === 'rect') {
+      out.cx = res.cx; out.cy = res.cy; out.w = res.w; out.h = res.h; out.ang = res.ang;
+    } else if (res.k === 'poly') {
+      out.pts = res.pts.map(function (p) { return [p[0], p[1]]; });
+    } else {
+      return null;
+    }
+    return out;
+  }
+
+  function shapeLineW(s) { return Math.max(0.0014, s.lw || PEN_BASE_W * 0.95); }
+
+  function ellipsePath(c, x, y, rx, ry, rot) {
+    rx = Math.max(0.5, rx); ry = Math.max(0.5, ry);
+    if (c.ellipse) { c.ellipse(x, y, rx, ry, rot, 0, Math.PI * 2); return; }
+    c.save(); c.translate(x, y); c.rotate(rot); c.scale(rx, ry); c.arc(0, 0, 1, 0, Math.PI * 2); c.restore();
+  }
+
+  function shapePath(c, s, W) {
+    var i, ux, uy, vx, vy, hw, hh;
+    if (s.k === 'line') {
+      c.moveTo(s.a[0] * W, s.a[1] * W);
+      c.lineTo(s.b[0] * W, s.b[1] * W);
+    } else if (s.k === 'circle') {
+      ellipsePath(c, s.cx * W, s.cy * W, s.r * W, s.r * W, 0);
+    } else if (s.k === 'ellipse') {
+      ellipsePath(c, s.cx * W, s.cy * W, s.a * W, s.b * W, s.ang || 0);
+    } else if (s.k === 'rect') {
+      ux = Math.cos(s.ang || 0); uy = Math.sin(s.ang || 0); vx = -uy; vy = ux;
+      hw = s.w / 2; hh = s.h / 2;
+      var cs = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]];
+      for (i = 0; i < 4; i++) {
+        var px = (s.cx + ux * cs[i][0] + vx * cs[i][1]) * W;
+        var py = (s.cy + uy * cs[i][0] + vy * cs[i][1]) * W;
+        if (i === 0) c.moveTo(px, py); else c.lineTo(px, py);
+      }
+      c.closePath();
+    } else if (s.k === 'poly' && s.pts && s.pts.length) {
+      for (i = 0; i < s.pts.length; i++) {
+        if (i === 0) c.moveTo(s.pts[i][0] * W, s.pts[i][1] * W);
+        else c.lineTo(s.pts[i][0] * W, s.pts[i][1] * W);
+      }
+      c.closePath();
+    }
+  }
+
+  function drawShapeOn(c, s, W) {
+    c.save();
+    c.globalCompositeOperation = 'source-over';
+    c.globalAlpha = 1;
+    c.lineCap = 'round';
+    c.lineJoin = 'round';
+    c.strokeStyle = s.c || ink.color;
+    c.lineWidth = Math.max(1.1, shapeLineW(s) * W);
+    c.beginPath();
+    shapePath(c, s, W);
+    c.stroke();
+    c.restore();
+  }
+
+  function shapeHandles(s) {
+    var H = [], ang = s.ang || 0, ux = Math.cos(ang), uy = Math.sin(ang), vx = -uy, vy = ux, i;
+    if (s.k === 'line') {
+      H.push({ x: s.a[0], y: s.a[1], k: 'la', i: 0 });
+      H.push({ x: s.b[0], y: s.b[1], k: 'lb', i: 1 });
+    } else if (s.k === 'circle') {
+      H.push({ x: s.cx, y: s.cy, k: 'mc', i: 0 });
+      H.push({ x: s.cx + ux * s.r, y: s.cy + uy * s.r, k: 'c1', i: 1 });
+      H.push({ x: s.cx - ux * s.r, y: s.cy - uy * s.r, k: 'c2', i: 2 });
+    } else if (s.k === 'ellipse') {
+      H.push({ x: s.cx, y: s.cy, k: 'mc', i: 0 });
+      H.push({ x: s.cx + ux * s.a, y: s.cy + uy * s.a, k: 'ea', i: 1 });
+      H.push({ x: s.cx + vx * s.b, y: s.cy + vy * s.b, k: 'eb', i: 2 });
+    } else if (s.k === 'rect') {
+      var arr = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+      for (i = 0; i < 4; i++) {
+        var px = s.cx + ux * (s.w / 2) * arr[i][0] + vx * (s.h / 2) * arr[i][1];
+        var py = s.cy + uy * (s.w / 2) * arr[i][0] + vy * (s.h / 2) * arr[i][1];
+        H.push({ x: px, y: py, k: 'rc', i: i, sgx: arr[i][0], sgy: arr[i][1] });
+      }
+    } else if (s.k === 'poly' && s.pts) {
+      for (i = 0; i < s.pts.length; i++) H.push({ x: s.pts[i][0], y: s.pts[i][1], k: 'pv', i: i });
+    }
+    return H;
+  }
+
+  function drawShapeOverlay(c, s, W) {
+    c.save();
+    c.globalCompositeOperation = 'source-over';
+    c.globalAlpha = 1;
+    c.lineCap = 'round';
+    c.lineJoin = 'round';
+    // 选中光晕
+    c.strokeStyle = 'rgba(95,135,127,.26)';
+    c.lineWidth = Math.max(6, shapeLineW(s) * W + 6);
+    c.beginPath(); shapePath(c, s, W); c.stroke();
+    // 形状本体
+    c.strokeStyle = s.c || ink.color;
+    c.lineWidth = Math.max(1.1, shapeLineW(s) * W);
+    c.beginPath(); shapePath(c, s, W); c.stroke();
+    // 手柄：白底青环；中心点实心
+    var H = shapeHandles(s);
+    for (var i = 0; i < H.length; i++) {
+      var hx = H[i].x * W, hy = H[i].y * W;
+      var isC = H[i].k === 'mc';
+      var rad = isC ? 4.4 : 5.5;
+      c.beginPath(); c.arc(hx, hy, rad + 2.6, 0, Math.PI * 2);
+      c.fillStyle = 'rgba(255,253,249,.78)'; c.fill();
+      c.beginPath(); c.arc(hx, hy, rad, 0, Math.PI * 2);
+      c.fillStyle = isC ? '#3f6b62' : '#fffdf9'; c.fill();
+      c.lineWidth = 2; c.strokeStyle = '#3f6b62'; c.stroke();
+    }
+    c.restore();
+  }
+
+  function hitShapeHandle(s, px, py, W, isTouch) {
+    if (!s) return null;
+    var H = shapeHandles(s), hitR = isTouch ? 27 : 22;
+    for (var pass = 0; pass < 2; pass++) {
+      var best = null, bd = hitR + 0.01;
+      for (var i = 0; i < H.length; i++) {
+        if ((pass === 0) !== (H[i].k === 'mc')) continue;   // 先命中端点/角点，再命中中心点
+        var dx = H[i].x * W - px, dy = H[i].y * W - py;
+        var d = Math.sqrt(dx * dx + dy * dy);
+        if (d < bd) { bd = d; best = H[i]; }
+      }
+      if (best) return best;
+    }
+    return null;
+  }
+
+  function scheduleShape(surf, stroke) {
+    cancelPendingShape();
+    if (!shapeOn || !stroke || stroke.t !== 'pen' || !stroke.pts || stroke.pts.length < 3) return;
+    var pts = stroke.pts, len = 0, i;
+    for (i = 1; i < pts.length; i++) len += _dist(pts[i], pts[i - 1]);
+    if (surf.W && len * surf.W < SHAPE_MIN_PX) return;
+    shapePending = { surf: surf, stroke: stroke };
+    shapeTimer = setTimeout(function () {
+      shapeTimer = 0;
+      var job = shapePending;
+      shapePending = null;
+      if (!job || !shapeOn) return;
+      var sf = job.surf;
+      if (!sf || !sf.isAlive()) return;
+      var arr = sf.getList();
+      if (!arr) return;
+      var idx = arr.indexOf(job.stroke);
+      if (idx < 0) return;
+      var res = recognizeShape(job.stroke.pts, sf.W);
+      if (!res) return;
+      var sh = makeShapeFromStroke(res, job.stroke);
+      if (!sh) return;
+      arr[idx] = sh;
+      sf.selectShape(sh);
+      saveInk();
+      updateUndoBtn();
+      showToast('已矫正为' + shapeName(sh) + ' · 拖动端点微调');
+    }, SHAPE_IDLE_MS);
+  }
+
+  function clearSelAll() {
+    pageSurf.forEach(function (s) { if (s && s.sel) s.clearSel(); });
+    if (fwSurf && fwSurf.sel) fwSurf.clearSel();
   }
 
   /* ================= 笔迹引擎 v5（压感曲线 + 变宽笔触；实时与落笔同一算法，无写完后的拟合） ================= */
@@ -582,6 +1305,7 @@
   // · 钢笔 / 橡皮：沿原始采样折线、按半径线性插值铺圆点（圆帽圆接）
   // · 荧光笔：半透明 multiply 折线
   function drawStrokeOn(c, s, W) {
+    if (s.t === 'shape') { drawShapeOn(c, s, W); return; }
     var pts = s.pts || [], n = pts.length;
     if (!n) return;
     c.save();
@@ -646,7 +1370,7 @@
     try {
       localStorage.setItem(STORE_KEY, JSON.stringify({
         v: 2, strokes: ink.strokes, fw: fwStore,
-        pen: { size: pen.size, sens: pen.sens }
+        pen: { size: pen.size, sens: pen.sens, shape: shapeOn }
       }));
     } catch (err) { /* 忽略存储失败 */ }
   }
@@ -674,14 +1398,19 @@
       if (d.pen) {
         if (typeof d.pen.size === 'number') pen.size = clampNum(d.pen.size, 0.7, 1.7);
         if (typeof d.pen.sens === 'number') pen.sens = clampNum(Math.round(d.pen.sens), 1, 5);
+        if (typeof d.pen.shape === 'boolean') shapeOn = d.pen.shape;
       }
     } catch (err) { /* 忽略损坏数据 */ }
   }
 
-  // 一块可书写画布：页面手写层 / 浮窗标注层共用
+// 一块可书写画布：页面手写层 / 浮窗标注层共用
   function inkSurface(canvas, opts) {
     var ctx = canvas.getContext('2d');
-    var S = { cv: canvas, ctx: ctx, W: 0, H: 0, dpr: 1, cur: null, pid: null, lastP: 0.5, raf: 0, pMin: 1, pMax: 0, rect: null, touchId: null };
+    var S = {
+      cv: canvas, ctx: ctx, W: 0, H: 0, dpr: 1, cur: null, pid: null, lastP: 0.5,
+      raf: 0, pMin: 1, pMax: 0, rect: null, touchId: null,
+      sel: null, drag: null, dragRaf: 0, suppressClick: 0
+    };
     // 「已落笔」离屏层：实时书写时只需贴回这一层 + 画当前这一笔，不必每帧重画全部历史笔迹
     var layer = document.createElement('canvas');
     var lctx = layer.getContext('2d');
@@ -712,7 +1441,50 @@
       ctx.restore();
     }
 
+    // 重建已落笔层：正在选中的形状不画进层，叠在可见画布上单独画（拖动微调时只需重贴层 + 重画它）
+    function buildLayer() {
+      if (!S.W) return;
+      lctx.save();
+      lctx.setTransform(1, 0, 0, 1, 0, 0);
+      lctx.clearRect(0, 0, layer.width, layer.height);
+      lctx.restore();
+      var arr = opts.list() || [];
+      for (var k = 0; k < arr.length; k++) {
+        var st = arr[k];
+        if (st === S.cur || (S.sel && st === S.sel)) continue;
+        drawStrokeOn(lctx, st, S.W);
+      }
+    }
+
+    function paintSelection() {
+      if (!S.sel || !S.W) return;
+      ctx.save();
+      ctx.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
+      drawShapeOverlay(ctx, S.sel, S.W);
+      ctx.restore();
+    }
+
+    function repaintSel() {
+      if (!S.W) return;
+      blitLayer();
+      paintSelection();
+    }
+
+    S.getList = opts.list;
+    S.isAlive = function () { return !opts.alive || !!opts.alive(); };
+    S.selectShape = function (sh) {
+      S.sel = sh || null;
+      S.redraw();
+    };
+    S.clearSel = function () {
+      if (!S.sel) return;
+      S.sel = null;
+      if (S.W) S.redraw();
+    };
+
     S.resize = function (w, h, dpr) {
+      if (S.drag) stopDrag(false);
+      if (S.sel) S.sel = null;
       S.W = w; S.H = h; S.dpr = dpr;
       canvas.width = Math.max(1, Math.round(w * dpr));
       canvas.height = Math.max(1, Math.round(h * dpr));
@@ -725,16 +1497,12 @@
     // 整页重画（撤销 / 清空 / 换页 / 改尺寸 / 加载）：重建「已落笔层」再贴回可见画布
     S.redraw = function () {
       if (!S.W) return;
-      lctx.save();
-      lctx.setTransform(1, 0, 0, 1, 0, 0);
-      lctx.clearRect(0, 0, layer.width, layer.height);
-      lctx.restore();
       var arr = opts.list() || [];
-      for (var k = 0; k < arr.length; k++) {
-        if (arr[k] !== S.cur) drawStrokeOn(lctx, arr[k], S.W);
-      }
+      if (S.sel && arr.indexOf(S.sel) < 0) S.sel = null;
+      buildLayer();
       blitLayer();
       drawLiveCur();
+      paintSelection();
       updateUndoBtn();
     };
 
@@ -766,6 +1534,7 @@
         blitLayer();
       }
       saveInk();
+      if (s.t === 'pen') scheduleShape(S, s);
       if (s.t === 'pen' && S.pMax > 0) showPenDiag(S.pMin, S.pMax);
       updateInputDiag();
       updateUndoBtn();
@@ -776,6 +1545,9 @@
       var r = canvas.getBoundingClientRect();
       if (!r.width) return false;
       S.rect = r;
+      cancelPendingShape();
+      var hadSel = !!S.sel;
+      if (hadSel) S.sel = null;              // 新笔开始：上一个选中形状恢复成普通笔迹
       if (S.pid !== null || S.cur) {
         if (S.raf) { cancelAnimationFrame(S.raf); S.raf = 0; }
         S.pid = null; S.touchId = null;
@@ -799,6 +1571,7 @@
         pts: [[(cx - r.left) / S.W, (cy - r.top) / S.W, p, wAmt]]
       };
       opts.list().push(S.cur);
+      if (hadSel) buildLayer();              // 把刚释放的选中形状画回层里
       blitLayer();
       drawLiveCur();
       updateUndoBtn();
@@ -823,19 +1596,149 @@
       s.pts.push([(cx - r.left) / S.W, (cy - r.top) / S.W, pp, wAmt]);
     }
 
+    /* ---- 形状选中后的手柄拖动（笔、手指、鼠标都能拖；不动 S.cur，不触发写字） ---- */
+    function onDragMove(e) {
+      var d = S.drag;
+      if (!d || e.pointerId !== d.id) return;
+      if (e.cancelable) e.preventDefault();
+      var s = S.sel, W = S.W;
+      if (!s || !W) return;
+      var r = S.rect || canvas.getBoundingClientRect();
+      var px = e.clientX - r.left, py = e.clientY - r.top;
+      if (Math.abs(px - d.px0) > 1.5 || Math.abs(py - d.py0) > 1.5) d.moved = true;
+      var x = px / W, y = py / W, h = d.h;
+      if (s.k === 'line') {
+        var ox = d.other[0], oy = d.other[1], tx = x, ty = y;
+        var dx = tx - ox, dy = ty - oy, len = Math.sqrt(dx * dx + dy * dy);
+        if (len > 1e-6) {
+          var deg = Math.atan2(dy, dx) * 180 / Math.PI;
+          var norm = ((deg % 180) + 180) % 180;
+          if (norm < 4 || norm > 176) ty = oy;            // 近水平轻吸附
+          else if (Math.abs(norm - 90) < 4) tx = ox;     // 近竖直轻吸附
+        }
+        var np = [tx, ty];
+        if (h.k === 'la') s.a = np; else s.b = np;
+      } else if (s.k === 'circle') {
+        if (h.k === 'mc') {
+          s.cx = d.cx0 + (x - d.x0);
+          s.cy = d.cy0 + (y - d.y0);
+        } else {
+          var fx = d.anchor[0], fy = d.anchor[1];
+          var ddx = x - fx, ddy = y - fy;
+          var dist = Math.sqrt(ddx * ddx + ddy * ddy);
+          s.cx = (fx + x) / 2; s.cy = (fy + y) / 2;
+          if (dist > 1e-6) { s.r = Math.max(0.006, dist / 2); s.ang = Math.atan2(ddy, ddx); }
+        }
+      } else if (s.k === 'ellipse') {
+        var ang = d.ang0, ux = Math.cos(ang), uy = Math.sin(ang);
+        if (h.k === 'mc') {
+          s.cx = d.cx0 + (x - d.x0);
+          s.cy = d.cy0 + (y - d.y0);
+        } else if (h.k === 'ea') {
+          s.a = Math.max(0.008, Math.abs((x - s.cx) * ux + (y - s.cy) * uy));
+        } else if (h.k === 'eb') {
+          s.b = Math.max(0.008, Math.abs((x - s.cx) * (-uy) + (y - s.cy) * ux));
+        }
+      } else if (s.k === 'rect') {
+        var ra = s.ang || 0, rux = Math.cos(ra), ruy = Math.sin(ra), rvx = -ruy, rvy = rux;
+        var du = (x - d.ax) * rux + (y - d.ay) * ruy;
+        var dv = (x - d.ax) * rvx + (y - d.ay) * rvy;
+        var w2 = Math.max(0.012, du * d.sgx);
+        var h2 = Math.max(0.012, dv * d.sgy);
+        s.w = w2; s.h = h2;
+        s.cx = d.ax + rux * (w2 / 2) * d.sgx + rvx * (h2 / 2) * d.sgy;
+        s.cy = d.ay + ruy * (w2 / 2) * d.sgx + rvy * (h2 / 2) * d.sgy;
+      } else if (s.k === 'poly' && s.pts && s.pts[h.i]) {
+        s.pts[h.i] = [x, y];
+      }
+      if (!S.dragRaf) S.dragRaf = requestAnimationFrame(function () { S.dragRaf = 0; repaintSel(); });
+    }
+
+    function removeDragListeners() {
+      window.removeEventListener('pointermove', onDragMove);
+      window.removeEventListener('pointerup', onDragEnd);
+      window.removeEventListener('pointercancel', onDragEnd);
+    }
+
+    function stopDrag(saveMoved) {
+      var d = S.drag;
+      if (!d) return;
+      if (S.dragRaf) { cancelAnimationFrame(S.dragRaf); S.dragRaf = 0; }
+      removeDragListeners();
+      S.drag = null;
+      if (d.preventClick) S.suppressClick = Date.now();
+      if (saveMoved && d.moved) saveInk();
+      repaintSel();
+    }
+
+    function onDragEnd(e) {
+      if (!S.drag || e.pointerId !== S.drag.id) return;
+      stopDrag(true);
+    }
+
+    function startHandleDrag(h, e) {
+      var s = S.sel;
+      if (!s || !S.W) return;
+      var r = canvas.getBoundingClientRect();
+      S.rect = r;
+      var px = e.clientX - r.left, py = e.clientY - r.top;
+      var tgt = e.target;
+      var d = {
+        id: e.pointerId, h: h, px0: px, py0: py, x0: px / S.W, y0: py / S.W, moved: false,
+        preventClick: !!(tgt && tgt.closest && tgt.closest('button,input,label,.fw-head,.fw-resize,.d-row'))
+      };
+      if (s.k === 'line') {
+        d.other = h.k === 'la' ? [s.b[0], s.b[1]] : [s.a[0], s.a[1]];
+      } else if (s.k === 'circle') {
+        d.cx0 = s.cx; d.cy0 = s.cy;
+        var ca = s.ang || 0;
+        if (h.k === 'c1') d.anchor = [s.cx - Math.cos(ca) * s.r, s.cy - Math.sin(ca) * s.r];
+        else if (h.k === 'c2') d.anchor = [s.cx + Math.cos(ca) * s.r, s.cy + Math.sin(ca) * s.r];
+      } else if (s.k === 'ellipse') {
+        d.cx0 = s.cx; d.cy0 = s.cy; d.ang0 = s.ang || 0;
+      } else if (s.k === 'rect') {
+        var ra = s.ang || 0, ux = Math.cos(ra), uy = Math.sin(ra), vx = -uy, vy = ux;
+        d.sgx = h.sgx; d.sgy = h.sgy;
+        d.ax = s.cx + ux * (s.w / 2) * (-h.sgx) + vx * (s.h / 2) * (-h.sgy);
+        d.ay = s.cy + uy * (s.w / 2) * (-h.sgx) + vy * (s.h / 2) * (-h.sgy);
+      }
+      S.drag = d;
+      window.addEventListener('pointermove', onDragMove, { passive: false });
+      window.addEventListener('pointerup', onDragEnd);
+      window.addEventListener('pointercancel', onDragEnd);
+    }
+
     /* ---- Pointer 路径（桌面 / 支持良好的设备） ---- */
     // host：监听落点的元素。纸面手写层默认是自己的 canvas；浮窗传 fwBody 并在捕获阶段只接住 Pencil，
     //      手指/鼠标事件原样落到下面的按钮、滑杆、拖窗上 —— 不用切换「标注」模式，笔写、手点各走各的
     var host = opts.host || canvas;
     host.addEventListener('pointerdown', function (e) {
+      // 0) 选中的形状手柄优先：笔、手指都能拖端点（在「只接笔 / 手指放行」过滤之前）
+      if (S.sel && S.W && !S.cur) {
+        var r0 = canvas.getBoundingClientRect();
+        if (r0.width) {
+          S.rect = r0;
+          var hh = hitShapeHandle(S.sel, e.clientX - r0.left, e.clientY - r0.top, S.W, e.pointerType === 'touch');
+          if (hh) {
+            e.preventDefault();
+            if (opts.host) e.stopPropagation();
+            startHandleDrag(hh, e);
+            return;
+          }
+        }
+      }
       // 1) 点到纸面上的「演示」按钮（手写层盖在按钮上方，这里替它接住）→ 直接打开浮窗
       if (opts.demoHit) {
         var idx = hitDemoBtn(e.clientX, e.clientY);
         if (idx >= 0) { e.preventDefault(); openDemo(idx); return; }
       }
       if (opts.penOnly) {
-        if (e.pointerType !== 'pen') return;          // 浮窗：只接笔，手指/鼠标放行给控件
+        if (e.pointerType !== 'pen') {
+          if (S.sel) S.clearSel();                    // 浮窗：手指点空白只取消选中，控件照常收到事件
+          return;                                     // 只接笔，手指/鼠标放行给控件
+        }
       } else if (e.pointerType === 'touch') {
+        if (S.sel) S.clearSel();                      // 纸面：手指点空白取消选中
         return;                                       // 纸面：手指不写字（防手掌误触）
       }
       if (!opts.enabled()) return;
@@ -847,6 +1750,15 @@
         if (e.pointerType === 'pen') inpStat.pen++;
       }
     }, opts.capture ? true : false);
+
+    // 拖手柄结束时如果手指下方正好是控件，吞掉随后补发的那一次 click（只吞一次且很快过期）
+    host.addEventListener('click', function (e) {
+      if (S.suppressClick && Date.now() - S.suppressClick < 450) {
+        e.preventDefault();
+        e.stopPropagation();
+        S.suppressClick = 0;
+      }
+    }, true);
 
     // move / up / cancel 挂到 window：不用 setPointerCapture（iPad Safari 对 Pencil 的捕获偶发丢事件）
     window.addEventListener('pointermove', function (e) {
@@ -866,7 +1778,7 @@
 
     window.addEventListener('pointerup', function (e) { endStroke(e.pointerId); });
     window.addEventListener('pointercancel', function (e) { endStroke(e.pointerId); });
-    window.addEventListener('blur', function () { if (S.pid !== null) endStroke(S.pid); });
+    window.addEventListener('blur', function () { if (S.drag) stopDrag(true); if (S.pid !== null) endStroke(S.pid); });
     document.addEventListener('visibilitychange', function () {
       if (document.hidden && S.pid !== null) endStroke(S.pid);
     });
@@ -947,7 +1859,6 @@
     canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
     return S;
   }
-
   /* ================= 工具栏 ================= */
   function bindToolbar() {
     document.querySelectorAll('.tbtn[data-tool]').forEach(function (b) {
@@ -965,9 +1876,18 @@
         document.querySelectorAll('.tbtn[data-tool]').forEach(function (x) { x.classList.toggle('is-on', x.getAttribute('data-tool') === 'pen'); });
       });
     });
+    $('shapeBtn').addEventListener('click', function () {
+      shapeOn = !shapeOn;
+      cancelPendingShape();
+      $('shapeBtn').classList.toggle('is-on', shapeOn);
+      if (!shapeOn) clearSelAll();
+      showToast(shapeOn ? '形状矫正：开 · 写完停顿自动拟合' : '形状矫正：关');
+      saveInk();
+    });
     $('undoBtn').addEventListener('click', function () {
       var arr = activeList();
       if (!arr || !arr.length) return;
+      cancelPendingShape();
       arr.pop();
       redrawActive();
       saveInk();
@@ -977,6 +1897,7 @@
       if (!arr || !arr.length) return;
       var inFw = fw.open && lastInk === 'fw';
       if (window.confirm(inFw ? '清空浮窗标注？' : '清空本页笔迹？')) {
+        cancelPendingShape();
         arr.length = 0;
         redrawActive();
         saveInk();
@@ -1382,6 +2303,8 @@
     if (!cfg) return;
     var el = $('fw');
     var first = !fw.open || el.hidden;
+    cancelPendingShape();
+    clearSelAll();
     fw.open = true;
     fw.idx = idx;
     if (first) {
@@ -1411,6 +2334,8 @@
   }
 
   function closeDemo() {
+    cancelPendingShape();
+    clearSelAll();
     if (demoCtrl) { demoCtrl.destroy(); demoCtrl = null; }
     var el = $('fw');
     fw.open = false;
@@ -1577,6 +2502,7 @@
       return inkSurface(cv, {
         list: function () { return ink.strokes[i]; },
         enabled: function () { return true; },
+        alive: function () { return ink.page === i; },
         demoHit: true,
         onBegin: function () { lastInk = 'page'; updateUndoBtn(); }
       });
@@ -1588,8 +2514,11 @@
       host: $('fwBody'),
       capture: true,
       penOnly: true,
+      alive: function () { return fw.open; },
       onBegin: function () { lastInk = 'fw'; updateUndoBtn(); }
     });
+    $('shapeBtn').classList.toggle('is-on', shapeOn);
+    document.addEventListener('pointerdown', cancelPendingShape, true);
     bindToolbar();
     bindPenSettings();
     bindFw();
