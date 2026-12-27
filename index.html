@@ -1139,7 +1139,7 @@ function fitParallelogram(V) {
 }
 
   var shapeOn = true;
-  var SHAPE_DWELL_MS = 1500;      // 落笔（笔不松开也算）原地停留多久自动矫正
+  var SHAPE_DWELL_MS = 750;       // 落笔（笔不松开也算）原地停留多久自动矫正（0.75s）
   var SHAPE_MIN_PX = 28;          // 太短的笔画不矫正（避免把汉字短笔画拉直）
   var SHAPE_MOVE_PX = 5;          // 离上次停留位置超过这个距离视为还在写，重新计时
   var shapeTimer = 0, shapePending = null;
@@ -1155,7 +1155,7 @@ function fitParallelogram(V) {
     shapeTimer = setTimeout(dwellTick, Math.max(16, ms || SHAPE_DWELL_MS));
   }
 
-  // 起笔时登记这一笔；笔还按在屏幕上、停住不动也会在 1.5s 后矫正
+  // 起笔时登记这一笔；笔还按在屏幕上、停住不动也会在 0.75s 后矫正
   function armDwellShape(surf, stroke, nx, ny) {
     cancelPendingShape();
     if (!shapeOn || !stroke || stroke.t !== 'pen' || !stroke.pts || !stroke.pts.length) return;
@@ -1273,11 +1273,46 @@ function fitParallelogram(V) {
     c.restore();
   }
 
-  function shapeHandles(s) {
+  var SHAPE_ROT_GAP_PX = 32;      // 旋转手柄离形状上沿/顶点的屏幕像素距离
+  // 旋转角轻吸附：15° 一档，离档位 2° 内自动吸过去，其余角度自由旋转
+  function snapRotAngle(a) {
+    var TAU = Math.PI * 2;
+    a = ((a % TAU) + TAU) % TAU;
+    if (a > Math.PI) a -= TAU;
+    var step = Math.PI / 12;
+    var k = Math.round(a / step) * step;
+    if (Math.abs(a - k) < 0.035) a = k;
+    if (a > Math.PI) a -= TAU;
+    return a;
+  }
+
+  function shapeCenter(s) {
+    if (!s) return [0, 0];
+    if (s.k === 'rect' || s.k === 'ellipse' || s.k === 'circle') return [s.cx, s.cy];
+    if (s.k === 'line') return [(s.a[0] + s.b[0]) / 2, (s.a[1] + s.b[1]) / 2];
+    if (s.k === 'poly' && s.pts && s.pts.length) {
+      var x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+      for (var i = 0; i < s.pts.length; i++) {
+        x0 = Math.min(x0, s.pts[i][0]); y0 = Math.min(y0, s.pts[i][1]);
+        x1 = Math.max(x1, s.pts[i][0]); y1 = Math.max(y1, s.pts[i][1]);
+      }
+      return [(x0 + x1) / 2, (y0 + y1) / 2];
+    }
+    return [0, 0];
+  }
+
+  function shapeHandles(s, W) {
     var H = [], ang = s.ang || 0, ux = Math.cos(ang), uy = Math.sin(ang), vx = -uy, vy = ux, i;
+    W = W || 900;
+    var gap = SHAPE_ROT_GAP_PX / W;
     if (s.k === 'line') {
       H.push({ x: s.a[0], y: s.a[1], k: 'la', i: 0 });
       H.push({ x: s.b[0], y: s.b[1], k: 'lb', i: 1 });
+      var mx = (s.a[0] + s.b[0]) / 2, my = (s.a[1] + s.b[1]) / 2;
+      var ldx = s.b[0] - s.a[0], ldy = s.b[1] - s.a[1], ll = Math.sqrt(ldx * ldx + ldy * ldy) || 1;
+      // 手柄放在顺线条方向的固定一侧（水平左→右时在上方），随线条旋转连续移动，不跳边
+      var lnx = ldy / ll, lny = -ldx / ll;
+      H.push({ x: mx + lnx * gap, y: my + lny * gap, k: 'rot', i: 0, ax: mx, ay: my });
     } else if (s.k === 'circle') {
       H.push({ x: s.cx, y: s.cy, k: 'mc', i: 0 });
       H.push({ x: s.cx + ux * s.r, y: s.cy + uy * s.r, k: 'c1', i: 1 });
@@ -1286,6 +1321,8 @@ function fitParallelogram(V) {
       H.push({ x: s.cx, y: s.cy, k: 'mc', i: 0 });
       H.push({ x: s.cx + ux * s.a, y: s.cy + uy * s.a, k: 'ea', i: 1 });
       H.push({ x: s.cx + vx * s.b, y: s.cy + vy * s.b, k: 'eb', i: 2 });
+      H.push({ x: s.cx - vx * (s.b + gap), y: s.cy - vy * (s.b + gap), k: 'rot', i: 0,
+               ax: s.cx - vx * s.b, ay: s.cy - vy * s.b });
     } else if (s.k === 'rect') {
       var arr = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
       for (i = 0; i < 4; i++) {
@@ -1293,8 +1330,19 @@ function fitParallelogram(V) {
         var py = s.cy + uy * (s.w / 2) * arr[i][0] + vy * (s.h / 2) * arr[i][1];
         H.push({ x: px, y: py, k: 'rc', i: i, sgx: arr[i][0], sgy: arr[i][1] });
       }
+      H.push({ x: s.cx - vx * (s.h / 2 + gap), y: s.cy - vy * (s.h / 2 + gap), k: 'rot', i: 0,
+               ax: s.cx - vx * (s.h / 2), ay: s.cy - vy * (s.h / 2) });
     } else if (s.k === 'poly' && s.pts) {
       for (i = 0; i < s.pts.length; i++) H.push({ x: s.pts[i][0], y: s.pts[i][1], k: 'pv', i: i });
+      // 多边形：旋转手柄挂在最高顶点上方 32px（离画布顶太近时改挂最低顶点下方）
+      var topI = 0, botI = 0;
+      for (i = 1; i < s.pts.length; i++) {
+        if (s.pts[i][1] < s.pts[topI][1]) topI = i;
+        if (s.pts[i][1] > s.pts[botI][1]) botI = i;
+      }
+      var tv = s.pts[topI], bv = s.pts[botI];
+      if (tv[1] - gap < 0.015) H.push({ x: bv[0], y: bv[1] + gap, k: 'rot', i: 0, ax: bv[0], ay: bv[1] });
+      else H.push({ x: tv[0], y: tv[1] - gap, k: 'rot', i: 0, ax: tv[0], ay: tv[1] });
     }
     return H;
   }
@@ -1313,10 +1361,40 @@ function fitParallelogram(V) {
     c.strokeStyle = s.c || ink.color;
     c.lineWidth = Math.max(1.1, shapeLineW(s) * W);
     c.beginPath(); shapePath(c, s, W); c.stroke();
-    // 手柄：白底青环；中心点实心
-    var H = shapeHandles(s);
+    // 手柄：白底青环；中心点实心；旋转手柄是带箭头的圆形旋钮（虚线连到形状）
+    var H = shapeHandles(s, W);
+    c.save();
+    c.strokeStyle = 'rgba(63,107,98,.5)';
+    c.lineWidth = 1.4;
+    c.setLineDash([2.5, 2.5]);
+    for (var si = 0; si < H.length; si++) {
+      if (H[si].k !== 'rot') continue;
+      c.beginPath();
+      c.moveTo(H[si].ax * W, H[si].ay * W);
+      c.lineTo(H[si].x * W, H[si].y * W);
+      c.stroke();
+    }
+    c.restore();
     for (var i = 0; i < H.length; i++) {
       var hx = H[i].x * W, hy = H[i].y * W;
+      if (H[i].k === 'rot') {
+        var rr = 8.4;
+        c.beginPath(); c.arc(hx, hy, rr + 2.6, 0, Math.PI * 2);
+        c.fillStyle = 'rgba(255,253,249,.86)'; c.fill();
+        c.beginPath(); c.arc(hx, hy, rr, 0, Math.PI * 2);
+        c.fillStyle = '#f7fbf9'; c.fill();
+        c.lineWidth = 2; c.strokeStyle = '#3f6b62'; c.stroke();
+        var ar = 3.7, a0 = -Math.PI * 0.72, a1 = Math.PI * 0.80;
+        c.beginPath(); c.arc(hx, hy, ar, a0, a1); c.lineWidth = 1.7; c.strokeStyle = '#3f6b62'; c.stroke();
+        var eax = hx + Math.cos(a1) * ar, eay = hy + Math.sin(a1) * ar;
+        var tax = -Math.sin(a1), tay = Math.cos(a1);
+        c.beginPath();
+        c.moveTo(eax + tax * 2.4, eay + tay * 2.4);
+        c.lineTo(eax - tax * 0.5 + tay * 1.9, eay - tay * 0.5 - tax * 1.9);
+        c.lineTo(eax - tax * 0.5 - tay * 1.9, eay - tay * 0.5 + tax * 1.9);
+        c.closePath(); c.fillStyle = '#3f6b62'; c.fill();
+        continue;
+      }
       var isC = H[i].k === 'mc';
       var rad = isC ? 4.4 : 5.5;
       c.beginPath(); c.arc(hx, hy, rad + 2.6, 0, Math.PI * 2);
@@ -1330,7 +1408,7 @@ function fitParallelogram(V) {
 
   function hitShapeHandle(s, px, py, W, isTouch) {
     if (!s) return null;
-    var H = shapeHandles(s), hitR = isTouch ? 27 : 22;
+    var H = shapeHandles(s, W), hitR = isTouch ? 27 : 22;
     for (var pass = 0; pass < 2; pass++) {
       var best = null, bd = hitR + 0.01;
       for (var i = 0; i < H.length; i++) {
@@ -1763,7 +1841,29 @@ function fitParallelogram(V) {
   var px = cx - r.left, py = cy - r.top;
   if (Math.abs(px - d.px0) > 1.5 || Math.abs(py - d.py0) > 1.5) d.moved = true;
   var x = px / W, y = py / W, h = d.h;
-  if (s.k === 'line') {
+  if (h.k === 'rot') {
+    var rcx = d.rotCenter[0], rcy = d.rotCenter[1];
+    var pa = Math.atan2(y - rcy, x - rcx);
+    var da = pa - d.lastPA;
+    while (da > Math.PI) da -= Math.PI * 2;
+    while (da < -Math.PI) da += Math.PI * 2;
+    d.lastPA = pa;
+    d.rotDelta += da;
+    if (s.k === 'line') {
+      var la = snapRotAngle(d.ang0 + d.rotDelta);
+      var lux = Math.cos(la), luy = Math.sin(la), hl = d.rotLen / 2;
+      s.a = [rcx - lux * hl, rcy - luy * hl];
+      s.b = [rcx + lux * hl, rcy + luy * hl];
+    } else if (s.k === 'rect' || s.k === 'ellipse') {
+      s.ang = snapRotAngle(d.ang0 + d.rotDelta);
+    } else if (s.k === 'poly' && d.pts0) {
+      var dt = snapRotAngle(d.rotDelta), cs = Math.cos(dt), sn = Math.sin(dt);
+      for (var pi = 0; pi < d.pts0.length; pi++) {
+        var qx = d.pts0[pi][0] - rcx, qy = d.pts0[pi][1] - rcy;
+        s.pts[pi] = [rcx + qx * cs - qy * sn, rcy + qx * sn + qy * cs];
+      }
+    }
+  } else if (s.k === 'line') {
     var ox = d.other[0], oy = d.other[1], tx = x, ty = y;
     var dx = tx - ox, dy = ty - oy, len = Math.sqrt(dx * dx + dy * dy);
     if (len > 1e-6) {
@@ -1850,7 +1950,20 @@ function removeDragListeners() {
         id: e.pointerId, h: h, px0: px, py0: py, x0: px / S.W, y0: py / S.W, moved: false, touchId: null,
         preventClick: !!(tgt && tgt.closest && tgt.closest('button,input,label,.fw-head,.fw-resize,.d-row'))
       };
-      if (s.k === 'line') {
+      if (h.k === 'rot') {
+        var rc = shapeCenter(s);
+        d.rotCenter = [rc[0], rc[1]];
+        d.lastPA = Math.atan2(d.y0 - rc[1], d.x0 - rc[0]);
+        d.rotDelta = 0;
+        if (s.k === 'line') {
+          d.ang0 = Math.atan2(s.b[1] - s.a[1], s.b[0] - s.a[0]);
+          d.rotLen = Math.sqrt((s.b[0] - s.a[0]) * (s.b[0] - s.a[0]) + (s.b[1] - s.a[1]) * (s.b[1] - s.a[1]));
+        } else if (s.k === 'rect' || s.k === 'ellipse') {
+          d.ang0 = s.ang || 0;
+        } else if (s.k === 'poly' && s.pts) {
+          d.pts0 = s.pts.map(function (p) { return [p[0], p[1]]; });
+        }
+      } else if (s.k === 'line') {
         d.other = h.k === 'la' ? [s.b[0], s.b[1]] : [s.a[0], s.a[1]];
       } else if (s.k === 'circle') {
         d.cx0 = s.cx; d.cy0 = s.cy;
