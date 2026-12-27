@@ -166,7 +166,7 @@
   /* 玻璃质感：窗壳/标题/读数/滑杆/按钮都是半透明磨砂玻璃，只有中间的演示画布（主要图像）保持不透明 */
   .fw{
     position:fixed; left:0; top:0; z-index:45; display:flex; flex-direction:column;
-    --fw-a:.62; --fw-sa:.48; --fw-blur:16px;
+    --fw-a:.30; --fw-sa:.22; --fw-blur:4px;
     width:560px; height:450px; border-radius:22px; overflow:hidden;
     background:
       linear-gradient(180deg, rgba(255,255,255,.24), rgba(255,255,255,0) 36%),
@@ -203,8 +203,8 @@
   .fw-btn.is-on{background:rgba(95,135,127,.16); color:var(--teal-deep); opacity:1; box-shadow:inset 0 0 0 1px rgba(95,135,127,.22)}
   .fw-body{position:relative; flex:1; min-height:0; padding:0 12px 12px 12px}
   .fw-demo{width:100%; height:100%}
+  /* 手写层只负责显示笔迹，不拦截任何指针：Pencil 的落笔由 fwBody 的捕获监听接住，手指/鼠标事件直接落到下面的控件 */
   .fw-ink{position:absolute; inset:0; z-index:3; width:100%; height:100%; pointer-events:none; touch-action:none; display:block}
-  .fw-ink.is-on{pointer-events:auto}
   .fw-resize{
     position:absolute; right:0; bottom:0; width:30px; height:30px; z-index:6;
     cursor:nwse-resize; touch-action:none;
@@ -410,16 +410,13 @@
   <div class="pp-diag pp-sub" id="ppInput">输入通道：笔指针 0 笔 · 触控兜底 0 笔</div>
 </div>
 
-<div class="hint" id="hint">Apple Pencil 直接在讲义上书写 · 点题旁淡色 ▶ 弹出演示浮窗</div>
+<div class="hint" id="hint">Apple Pencil 直接在讲义和浮窗上书写 · 点题旁淡色 ▶ 弹出演示浮窗</div>
 
 <!-- ============ 演示悬浮窗 ============ -->
 <div class="fw" id="fw" hidden>
   <div class="fw-head" id="fwHead">
     <div class="fw-label" id="fwLabel">01 · 平抛运动</div>
     <div class="fw-actions">
-      <button class="fw-btn" id="fwAnnot" aria-label="在演示上标注" title="标注">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l1-4.2L15.8 5a2.1 2.1 0 0 1 3 3L8 18.8 4 20z"/><path d="M13.6 7.2l3.2 3.2"/></svg>
-      </button>
       <button class="fw-btn" id="fwSize" aria-label="切换浮窗大小" title="大小">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7.2 16.8L16.8 7.2"/><path d="M10.8 7.2h6v6"/><path d="M13.2 16.8h-6v-6"/></svg>
       </button>
@@ -462,7 +459,8 @@
   var pen = { size: 1, sens: 3 };                 // 笔迹粗细倍率 / 压感灵敏度（1~5）
   var fwStore = {};                               // 浮窗标注笔迹（按演示编号存）
   var FW_GEOM_KEY = 'ph-interactive-handout:floater:v1';
-  var fw = { open: false, idx: -1, annot: false, list: [], rect: null, full: false, preset: 1, opIdx: 0 };
+  var fw = { open: false, idx: -1, list: [], rect: null, full: false, preset: 1, opIdx: 0 };
+  var lastInk = 'page';                           // 最近一笔落在哪：'page' 纸面 / 'fw' 浮窗（撤销、清空跟着它走）
   var pageSurf = [];
   var fwSurf = null;
 
@@ -631,13 +629,13 @@
     $('clearBtn').disabled = !has;
   }
 
-  // 当前操作目标：浮窗标注模式 → 浮窗笔迹；否则 → 当前页笔迹
+  // 当前撤销/清空的作用对象：跟着最近落笔的那一层走（纸面，或浮窗打开时最近写在浮窗上 → 浮窗）
   function activeList() {
-    return (fw.open && fw.annot) ? fw.list : (ink.strokes[ink.page] || []);
+    return (fw.open && lastInk === 'fw') ? fw.list : (ink.strokes[ink.page] || []);
   }
 
   function redrawActive() {
-    if (fw.open && fw.annot) { if (fwSurf) fwSurf.redraw(); }
+    if (fw.open && lastInk === 'fw') { if (fwSurf) fwSurf.redraw(); }
     else if (pageSurf[ink.page]) pageSurf[ink.page].redraw();
   }
 
@@ -804,6 +802,7 @@
       blitLayer();
       drawLiveCur();
       updateUndoBtn();
+      if (opts.onBegin) opts.onBegin();
       return true;
     }
 
@@ -825,21 +824,29 @@
     }
 
     /* ---- Pointer 路径（桌面 / 支持良好的设备） ---- */
-    canvas.addEventListener('pointerdown', function (e) {
+    // host：监听落点的元素。纸面手写层默认是自己的 canvas；浮窗传 fwBody 并在捕获阶段只接住 Pencil，
+    //      手指/鼠标事件原样落到下面的按钮、滑杆、拖窗上 —— 不用切换「标注」模式，笔写、手点各走各的
+    var host = opts.host || canvas;
+    host.addEventListener('pointerdown', function (e) {
       // 1) 点到纸面上的「演示」按钮（手写层盖在按钮上方，这里替它接住）→ 直接打开浮窗
       if (opts.demoHit) {
         var idx = hitDemoBtn(e.clientX, e.clientY);
         if (idx >= 0) { e.preventDefault(); openDemo(idx); return; }
       }
-      if (e.pointerType === 'touch') return;          // 手指不写字（防手掌误触）
+      if (opts.penOnly) {
+        if (e.pointerType !== 'pen') return;          // 浮窗：只接笔，手指/鼠标放行给控件
+      } else if (e.pointerType === 'touch') {
+        return;                                       // 纸面：手指不写字（防手掌误触）
+      }
       if (!opts.enabled()) return;
       // 2) 触控兜底笔画已经接管这一笔（Safari 丢了 pointerdown 或先发了 touch）→ 不重复起笔
       if (e.pointerType === 'pen' && S.touchId !== null) return;
       if (beginStroke(e.clientX, e.clientY, rawPressure(e), e.pointerId)) {
         e.preventDefault();
+        if (opts.host) e.stopPropagation();           // 浮窗里笔尖落在控件上时，别让控件也收到这次按下
         if (e.pointerType === 'pen') inpStat.pen++;
       }
-    });
+    }, opts.capture ? true : false);
 
     // move / up / cancel 挂到 window：不用 setPointerCapture（iPad Safari 对 Pencil 的捕获偶发丢事件）
     window.addEventListener('pointermove', function (e) {
@@ -882,8 +889,18 @@
       return null;
     }
 
-    canvas.addEventListener('touchstart', function (e) {
+    function onTouchStart(e) {
       if (!opts.enabled()) return;
+      if (opts.penOnly) {
+        // 浮窗：手指触摸一律放行（点按钮、拖滑杆）；只有触控笔的 touch 才接管（防 Scribble 吞笔）
+        var hasStylus = false;
+        if (e.changedTouches) {
+          for (var k = 0; k < e.changedTouches.length; k++) {
+            if (stylusTouch(e.changedTouches[k])) { hasStylus = true; break; }
+          }
+        }
+        if (!hasStylus) return;
+      }
       if (e.cancelable) e.preventDefault();            // 关键：阻止 Scribble / 手势管线吞事件
       if (opts.demoHit && e.changedTouches && e.changedTouches.length) {
         var t0 = e.changedTouches[0];
@@ -901,16 +918,19 @@
         }
         break;
       }
-    }, { passive: false });
+    }
+    host.addEventListener('touchstart', onTouchStart, { passive: false, capture: opts.capture ? true : false });
 
-    canvas.addEventListener('touchmove', function (e) {
+    function onTouchMove(e) {
+      if (opts.penOnly && S.touchId === null) return;  // 浮窗：手指的移动放行（点击/滑杆手感不受影响）
       if (e.cancelable) e.preventDefault();            // 同样为 Scribble 规避所必需
       if (S.touchId === null || !S.cur) return;
       var t = findTouch(e.touches, S.touchId) || findTouch(e.changedTouches, S.touchId);
       if (!t) return;
       addSample(t.clientX, t.clientY, touchPressure(t));
       if (!S.raf) S.raf = requestAnimationFrame(flush);
-    }, { passive: false });
+    }
+    host.addEventListener('touchmove', onTouchMove, { passive: false, capture: opts.capture ? true : false });
 
     function onTouchEnd(e) {
       if (S.touchId === null) return;
@@ -921,8 +941,8 @@
         endStroke('t:' + id);
       }
     }
-    canvas.addEventListener('touchend', onTouchEnd, { passive: false });
-    canvas.addEventListener('touchcancel', onTouchEnd, { passive: false });
+    host.addEventListener('touchend', onTouchEnd, { passive: false, capture: opts.capture ? true : false });
+    host.addEventListener('touchcancel', onTouchEnd, { passive: false, capture: opts.capture ? true : false });
 
     canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
     return S;
@@ -955,7 +975,7 @@
     $('clearBtn').addEventListener('click', function () {
       var arr = activeList();
       if (!arr || !arr.length) return;
-      var inFw = fw.open && fw.annot;
+      var inFw = fw.open && lastInk === 'fw';
       if (window.confirm(inFw ? '清空浮窗标注？' : '清空本页笔迹？')) {
         arr.length = 0;
         redrawActive();
@@ -1301,13 +1321,13 @@
     } catch (err) {}
   }
 
-  // 浮窗透明度档位：默认是「半透玻璃」——窗壳、标题、读数、控件都半透明（透出后面纸面的题目），
-  // 唯独中间演示画布（主要图像）始终保持不透明；点按钮只改玻璃透明度，画布不变
+  // 浮窗透明度档位：默认「半透玻璃」——窗壳/标题/读数/控件半透明，能透出底下题纸文字的轮廓；
+  // 唯独中间演示画布（主要图像）始终不透明。点按钮只改玻璃透度，画布不变
   var FW_OPACITY = [
-    { a: 0.62, sa: 0.48, blur: 16, label: '半透 62%（默认）' },
-    { a: 0.80, sa: 0.64, blur: 12, label: '浅透 80%' },
-    { a: 0.46, sa: 0.36, blur: 18, label: '中透 46%' },
-    { a: 0.30, sa: 0.24, blur: 20, label: '高透 30%' }
+    { a: 0.30, sa: 0.22, blur: 4, label: '半透 30%（默认）' },
+    { a: 0.46, sa: 0.34, blur: 8, label: '浅透 46%' },
+    { a: 0.18, sa: 0.14, blur: 2, label: '高透 18%' },
+    { a: 0.60, sa: 0.44, blur: 14, label: '磨砂 60%' }
   ];
   function applyFwOpacity() {
     var o = FW_OPACITY[fw.opIdx] || FW_OPACITY[0];
@@ -1357,14 +1377,6 @@
     if (fwSurf) fwSurf.resize(w, h, dpr);
   }
 
-  function setAnnot(on) {
-    fw.annot = !!on && fw.open;
-    $('fwInk').classList.toggle('is-on', fw.annot);
-    $('fwAnnot').classList.toggle('is-on', fw.annot);
-    if (fw.annot) resizeFwInk();
-    updateUndoBtn();
-  }
-
   function openDemo(idx) {
     var cfg = DEMOS[idx];
     if (!cfg) return;
@@ -1388,7 +1400,6 @@
       el.classList.add('pop');
     }
     $('fwLabel').innerHTML = cfg.label;
-    setAnnot(false);
     if (demoCtrl) { demoCtrl.destroy(); demoCtrl = null; }
     $('fwDemo').innerHTML = '';
     if (!Array.isArray(fwStore[idx])) fwStore[idx] = [];
@@ -1403,13 +1414,10 @@
     if (demoCtrl) { demoCtrl.destroy(); demoCtrl = null; }
     var el = $('fw');
     fw.open = false;
-    fw.annot = false;
     fw.full = false;
     fw.list = [];
     el.hidden = true;
     el.classList.remove('is-full', 'pop', 'is-narrow');
-    $('fwInk').classList.remove('is-on');
-    $('fwAnnot').classList.remove('is-on');
     syncFullBtn();
     $('fwDemo').innerHTML = '';
     updateUndoBtn();
@@ -1517,10 +1525,16 @@
     grip.addEventListener('pointerup', endRs);
     grip.addEventListener('pointercancel', endRs);
 
+    // 笔只写字：Pencil 落下的那次点击不激活控件（手指/鼠标照常点按钮、拖滑杆）
+    var lastDownType = '';
+    el.addEventListener('pointerdown', function (e) { lastDownType = e.pointerType || ''; }, true);
+    el.addEventListener('click', function (e) {
+      if (lastDownType === 'pen') { e.preventDefault(); e.stopPropagation(); }
+    }, true);
+
     $('fwClose').addEventListener('click', closeDemo);
     $('fwFull').addEventListener('click', toggleFull);
     $('fwSize').addEventListener('click', cycleSize);
-    $('fwAnnot').addEventListener('click', function () { setAnnot(!fw.annot); });
     $('fwOpacity').addEventListener('click', function () {
       fw.opIdx = (fw.opIdx + 1) % FW_OPACITY.length;
       applyFwOpacity();
@@ -1541,10 +1555,7 @@
       }
     });
     document.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape' && fw.open) {
-        if (fw.annot) { setAnnot(false); return; }    // Esc 先退出标注模式，再按才关窗
-        closeDemo();
-      }
+      if (e.key === 'Escape' && fw.open) closeDemo();
     });
     document.querySelectorAll('.demo-btn').forEach(function (b) {
       b.addEventListener('click', function () { openDemo(parseInt(b.getAttribute('data-demo'), 10)); });
@@ -1566,12 +1577,18 @@
       return inkSurface(cv, {
         list: function () { return ink.strokes[i]; },
         enabled: function () { return true; },
-        demoHit: true
+        demoHit: true,
+        onBegin: function () { lastInk = 'page'; updateUndoBtn(); }
       });
     });
+    // 浮窗手写层：常开（无需标注切换）；在 fwBody 捕获阶段只接 Pencil 的落笔，手指/鼠标放行给下面的控件
     fwSurf = inkSurface($('fwInk'), {
       list: function () { return fw.list; },
-      enabled: function () { return fw.open && fw.annot; }
+      enabled: function () { return fw.open; },
+      host: $('fwBody'),
+      capture: true,
+      penOnly: true,
+      onBegin: function () { lastInk = 'fw'; updateUndoBtn(); }
     });
     bindToolbar();
     bindPenSettings();
